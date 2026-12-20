@@ -54,8 +54,10 @@ impl Widget for Button {
         let text = self.text.get();
         let size = self.cache.get(cx.fonts(), &text, &style.text).size();
         let width = (size.width + 2.0 * style.padding).ceil();
+        // Like a Qt push button: it may grow to fill the width a layout offers across
+        // its axis, but takes no spare room along it.
         SizeHint::new(
-            Extent::new(width.min(2.0 * style.padding), width),
+            Extent::new(width.min(2.0 * style.padding), width).with_max(f32::INFINITY),
             Extent::fixed(style.height),
         )
     }

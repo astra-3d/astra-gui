@@ -11,9 +11,13 @@
 
 use std::sync::Arc;
 
+use astra::layout::{Extent, SizeHint};
+use astra::reactive::signal;
 use astra::render::{Border, BoxShadow, DisplayList};
 use astra::text::{FontSystem, LayoutOptions, TextLayout};
-use astra::{Color, CornerRadii, FontFamily, Point, Rect, Size, TextStyle, Vec2};
+use astra::ui::Element;
+use astra::widgets::{Button, Flex, Painter, Section, Slider};
+use astra::{Color, CornerRadii, FontFamily, Insets, Point, Rect, Size, TextStyle, Vec2};
 
 /// Colours measured from the reference screenshot.
 mod colour {
@@ -39,7 +43,6 @@ mod colour {
     pub const TERRAIN: Color = Color::from_hex(0x8A8F6A);
     pub const WATER: Color = Color::from_hex(0x2F7DB5);
     pub const TEXT: Color = Color::from_hex(0xF4F4F5);
-    pub const TITLE: Color = Color::from_hex(0xFFFFFF);
 }
 
 /// Text sizes in logical pixels, measured from the reference: the interface font is
@@ -82,7 +85,6 @@ type RowText = (Option<Arc<TextLayout>>, Option<Arc<TextLayout>>);
 pub struct Shell {
     menu: Vec<(Point, Arc<TextLayout>, f32)>,
     node_title: Arc<TextLayout>,
-    section_titles: Vec<Arc<TextLayout>>,
     /// Label and value of every property row, in [`SECTIONS`] order.
     rows: Vec<RowText>,
     preview_title: Arc<TextLayout>,
@@ -130,7 +132,6 @@ impl Shell {
         Self {
             menu,
             node_title: text("HydraulicStreamLog", TEXT_SIZE),
-            section_titles: SECTION_TITLES.iter().map(|t| text(t, TEXT_SIZE)).collect(),
             rows,
             preview_title: text("Preview", OVERLAY_TEXT_SIZE),
             preview_layers: PREVIEW_LAYERS
@@ -147,6 +148,27 @@ impl Shell {
     /// Paints the mock-up into `list` for a window of `size` logical pixels.
     pub fn paint(&self, list: &mut DisplayList, size: Size) {
         paint(self, list, size);
+    }
+
+    /// The whole window as a widget tree: the painted mock-up as a backdrop, with the
+    /// property panel's widgets on top of it.
+    pub fn into_root(self) -> Element {
+        let panel = self.panel();
+        let backdrop = Painter::new(SizeHint::default(), move |list, rect| {
+            self.paint(list, rect.size());
+        });
+        Element::new(ShellLayout).child(backdrop).child(panel)
+    }
+}
+
+/// Places the backdrop over the whole window and the property panel at its rectangle.
+struct ShellLayout;
+
+impl astra::ui::Widget for ShellLayout {
+    fn arrange(&mut self, cx: &mut astra::ui::ArrangeCx<'_>) {
+        let rect = cx.rect();
+        cx.place_child(0, rect);
+        cx.place_child(1, panel_rect(rect.size()));
     }
 }
 
@@ -165,8 +187,9 @@ fn paint(shell: &Shell, list: &mut DisplayList, size: Size) {
         colour::SURFACE,
     );
 
-    let right_x = (size.width - RIGHT_PANEL).max(LEFT_STRIP + 200.0);
-    let bottom = size.height - STATUS_HEIGHT;
+    let panel = panel_rect(size);
+    let right_x = panel.x();
+    let bottom = panel.max.y;
     let node_top = (bottom - NODE_PANEL).max(MENU_HEIGHT + 120.0);
     let viewer = Rect::new(LEFT_STRIP, MENU_HEIGHT, right_x - 2.0, node_top);
     let nodes = Rect::new(LEFT_STRIP, node_top + 1.0, right_x - 2.0, bottom);
@@ -175,11 +198,26 @@ fn paint(shell: &Shell, list: &mut DisplayList, size: Size) {
     side_tab(list);
     viewer_panel(shell, list, viewer);
     node_panel(shell, list, nodes);
-    properties_panel(
-        shell,
+    // The node header: pin icon (not drawn yet) and node name. The sections below it
+    // are widgets, built by `Shell::panel`.
+    text_at(
         list,
-        Rect::new(right_x, MENU_HEIGHT, size.width, bottom),
+        panel.x() + 37.0,
+        panel.y() + 36.0,
+        &shell.node_title,
+        colour::TEXT,
     );
+}
+
+/// Where the property panel goes in a window of `size`.
+pub fn panel_rect(size: Size) -> Rect {
+    let right_x = (size.width - RIGHT_PANEL).max(LEFT_STRIP + 200.0);
+    Rect::new(
+        right_x,
+        MENU_HEIGHT,
+        size.width,
+        size.height - STATUS_HEIGHT,
+    )
 }
 
 fn menu_bar(shell: &Shell, list: &mut DisplayList, width: f32) {
@@ -415,71 +453,81 @@ enum Row {
 }
 
 const ROW_HEIGHT: f32 = 25.0;
-/// Space a section title takes above its card.
-const SECTION_TITLE: f32 = 38.0;
-/// Padding between a card's border and its first row.
-const CARD_PADDING: f32 = 6.0;
 /// From a row's top to its text baseline.
 const ROW_BASELINE: f32 = 17.0;
-/// From a section title's baseline to the top of its card.
-const TITLE_BASELINE_ABOVE_CARD: f32 = 12.0;
 
-impl Row {
-    /// Space above the row and the distance to the next row, measured from the reference:
-    /// slider rows repeat every 29 px, a combo row takes 32, and combo and button rows have
-    /// 1 px of extra margin above them.
-    fn spacing(self) -> (f32, f32) {
-        match self {
-            Row::Slider(_) => (0.0, 29.0),
-            Row::Combo => (1.0, 32.0),
-            Row::Button => (1.0, 30.0),
-            Row::Range | Row::Gap => (0.0, 30.0),
-        }
+impl Shell {
+    /// The property panel's sections, as widgets editing signals. Rows Astra has no
+    /// widget for yet (combo boxes and range bars) are painted placeholders of the same
+    /// size.
+    pub fn panel(&self) -> Element {
+        let mut texts = self.rows.iter();
+        let sections = SECTIONS.iter().zip(SECTION_TITLES).map(|(rows, title)| {
+            let rows: Vec<Element> = rows
+                .iter()
+                .map(|row| {
+                    let text = texts.next().expect("a layout per row").clone();
+                    row_element(row, text)
+                })
+                .collect();
+            Section::new(title).with(rows)
+        });
+        // Cards start 11 px in from the panel's left and end 15 px before its right; the
+        // first section's title band starts 36 px below the panel's top.
+        Flex::column()
+            .padding(Insets {
+                top: 36.0,
+                right: 15.0,
+                bottom: 0.0,
+                left: 11.0,
+            })
+            .with(sections)
+            .clip(true)
     }
 }
 
-fn properties_panel(shell: &Shell, list: &mut DisplayList, panel: Rect) {
-    list.push_clip(panel);
-    let card_x = panel.x() + 11.0;
-    let card_w = panel.width() - 26.0;
-    // The node header: pin icon (not drawn yet) and node name.
-    text_at(
-        list,
-        panel.x() + 37.0,
-        panel.y() + 36.0,
-        &shell.node_title,
-        colour::TEXT,
-    );
-    let mut y = panel.y() + 36.0;
-    let mut texts = shell.rows.iter();
-    for (rows, title) in SECTIONS.iter().zip(&shell.section_titles) {
-        y += SECTION_TITLE;
-        text_at(
-            list,
-            card_x + 2.0,
-            y - TITLE_BASELINE_ABOVE_CARD,
-            title,
-            colour::TITLE,
-        );
-        let content: f32 = rows
-            .iter()
-            .map(|r| r.kind.spacing().0 + r.kind.spacing().1)
-            .sum();
-        let card = Rect::from_xywh(card_x, y, card_w, content + CARD_PADDING);
-        list.stroke_rounded_rect(card, 3.0, Border::new(1.0, colour::BORDER));
-        let mut row_y = y + CARD_PADDING;
-        for row in rows.iter() {
-            let (margin, pitch) = row.kind.spacing();
-            row_y += margin;
-            let rect = Rect::from_xywh(card_x + 13.0, row_y, card_w - 25.0, ROW_HEIGHT);
-            paint_row(list, rect, row.kind);
-            let (label, value) = texts.next().expect("a layout per row");
-            paint_row_text(list, rect, row.kind, label.as_ref(), value.as_ref());
-            row_y += pitch;
+fn row_element(row: &RowSpec, (label, value): RowText) -> Element {
+    match row.kind {
+        Row::Slider(fraction) => {
+            // The reference's ranges are unknown; each is chosen so that the fill matches
+            // the screenshot for the value shown.
+            let value: f64 = row.value.parse().unwrap_or(0.0);
+            let max = if fraction > 0.0 && value > 0.0 {
+                value / f64::from(fraction)
+            } else {
+                1.0
+            };
+            Slider::new(row.label, signal(value), 0.0..=max)
+                .precision(3)
+                .into()
         }
-        y = card.max.y;
+        // Button rows have 1 px of extra margin above and below.
+        Row::Button => Flex::column()
+            .padding(Insets {
+                top: 1.0,
+                right: 0.0,
+                bottom: 1.0,
+                left: 0.0,
+            })
+            .with([Button::new(row.label, || {}).into()]),
+        // Combo rows take 33 px with 1 px above the box; range rows and the gap take 30.
+        Row::Combo | Row::Range | Row::Gap => {
+            let (height, top) = match row.kind {
+                Row::Combo => (29.0, 1.0),
+                _ => (26.0, 0.0),
+            };
+            let kind = row.kind;
+            Painter::new(
+                SizeHint::new(Extent::expanding(0.0, 100.0), Extent::fixed(height)),
+                move |list, rect| {
+                    let rect = Rect::from_xywh(rect.x(), rect.y() + top, rect.width(), ROW_HEIGHT);
+                    paint_row(list, rect, kind);
+                    paint_row_text(list, rect, kind, label.as_ref(), value.as_ref());
+                },
+            )
+            .into()
+        }
     }
-    list.pop_clip();
 }
 
 /// Text positions measured from the reference: labels 10.5 px into the row, values 10 px
