@@ -1,6 +1,6 @@
 # Astra architecture
 
-This document describes the intended design. As of M1 the renderer core, the platform layer's window lifecycle and a paint-closure application runner exist; everything above them is still a stub. Where a number or a library is a target or a candidate rather than a measured or chosen fact, it says so.
+This document describes the intended design. As of M2 the renderer core with text, the text engine, the platform layer's window lifecycle and a paint-closure application runner exist; everything above them is still a stub. Where a number or a library is a target or a candidate rather than a measured or chosen fact, it says so.
 
 ## Layers
 
@@ -92,18 +92,26 @@ The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL 
 
 ### As built in M1
 
-- Rounded rectangles (fill and inside border) and soft shadows share **one instanced pipeline**: a frame is one draw call, and paint order is simply instance order. Text and paths will add pipelines, and with them the ordering problem described above.
+- Rounded rectangles (fill and inside border), soft shadows and glyphs (since M2) share **one instanced pipeline**: a frame is one draw call, and paint order is simply instance order. Paths and images may add pipelines, and with them the ordering problem described above.
 - Each instance carries **one rounded clip**, evaluated in the fragment shader. Nested clips are intersected on the CPU. When one clip contains the other, the inner clip's radii are exact; when two rounded clips only partly overlap, their intersection is drawn with square corners.
 - Preparation (scaling, snapping to the physical pixel grid, clip resolution, culling) is pure CPU code in `prepare.rs`, unit-tested without a GPU, and allocation-free once its buffers have grown.
 - Shadows apply the Gaussian's cumulative distribution to the shape's signed distance. That is exact for straight edges and slightly soft at corners and for shapes much smaller than the blur.
 - Colours are blended in sRGB-encoded space into a non-sRGB target view, like Qt and browsers.
-- Not yet: retained per-widget fragments and partial uploads (the whole instance buffer is uploaded each frame), damage-limited presentation, strokes, paths, images, glyphs, opacity layers and device-loss recovery.
+- Not yet: retained per-widget fragments and partial uploads (the whole instance buffer is uploaded each frame), damage-limited presentation, strokes, paths, images, gradients, colour glyphs, opacity layers and device-loss recovery.
 
 ## Text
 
 `astra-text` is renderer-independent. It shapes and lays out text and rasterises glyphs into a CPU cache; the renderer uploads them to its atlas. The editing model (cursor, selection, word and line movement, composition ranges for IME) is also here, so that text fields in `astra-widgets` stay thin.
 
-The shaping and font stack is chosen by a spike at the start of M2.
+### As built in M2
+
+- **Engine.** `parley` shapes and lays out (HarfRust shaping, fontique font discovery and fallback); `swash` rasterises. Both stay behind `astra-text`'s own types. Font descriptions (`TextStyle`, `FontFamily`, `FontWeight`, `TextAlign`, `LineHeight`) are plain data in `astra-core`, so `astra-style` can define typography without depending on the engine.
+- **`FontSystem`** owns the fonts and the shaping scratch space. `FontSystem::new()` scans installed fonts; `FontSystem::without_system_fonts()` knows only registered fonts, which tests and reference renders use.
+- **`TextLayout`** is an immutable, shaped paragraph in logical pixels, independent of the display scale. Line metrics are rounded to whole logical pixels, as Qt's are. Widgets will keep their layouts and rebuild them only when text, style or width changes; the display list holds them by `Arc`, so recording text each frame costs a reference count.
+- **Rasterising.** At draw time the renderer rasterises each glyph at its physical size (`size × scale` pixels per em) into an 8-bit coverage mask. Keys include the font, glyph, size, one of four horizontal subpixel steps, and any variation or synthesis. Baselines snap to whole physical pixels, which keeps text crisp at fractional scales. Hinting is optional and off by default.
+- **Atlas.** A 1024-texel-wide R8 texture, shelf-packed, that grows in height (copying on the GPU, so entries keep their places) up to 4096 rows. If a frame needs more than fits next to the glyphs cached from earlier frames, the cache starts over and the frame is prepared again; whatever still does not fit is left out.
+- **Drawing.** A glyph is an instance whose quad sits on whole pixels; the shader reads its coverage with `textureLoad`, one texel per pixel, and multiplies the text colour. Clips and paint order work as for shapes.
+- **Not yet:** rich-text spans, ellipsis, the editing model, colour glyphs, LCD subpixel antialiasing, gamma or contrast adjustment for text, and eviction smarter than starting over.
 
 ## Canvas and node graph
 
@@ -159,11 +167,13 @@ These are targets. Each is checked by a benchmark or a counter as soon as the co
 | Steady-state frame | No heap allocation when painting an unchanged tree | Instance preparation reuses its buffers (unit test); the whole frame is not checked yet |
 | Draw calls | Proportional to layers × primitive kinds, independent of widget count | 1 draw call for any number of shapes (M1) |
 | Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU | Not yet: needs the canvas |
-| Cold start | First frame under 200 ms in a release build | Not measured yet |
+| Cold start | First frame under 200 ms in a release build | Not measured yet. Scanning installed fonts alone takes 201 ms on the machine below; registering two bundled fonts takes 0.9 ms |
 
-### Renderer benchmark, M1
+### Renderer benchmarks
 
-`cargo bench -p astra-render --bench shapes`. Release build, Apple M1 Pro (Metal, integrated GPU), offscreen target 2560 × 1600 at scale 2. Median of 40 runs, 2026-12-21.
+Release builds on an Apple M1 Pro (Metal, integrated GPU), offscreen target 2560 × 1600 at scale 2, 2026-12-21.
+
+Shapes (M1), `cargo bench -p astra-render --bench shapes`, median of 40 runs:
 
 | Scene | Instances | Record | Prepare, upload, encode (CPU) | GPU |
 |---|---|---|---|---|
@@ -173,15 +183,25 @@ These are targets. Each is checked by a benchmark or a counter as soon as the co
 
 The last row is a known hotspot. Each shadow quad extends three standard deviations beyond its card, so a dense grid of cards with four layered shadows overdraws every pixel many times, and each shadow fragment evaluates an exponential. Real scenes are far less dense, and the canvas's level of detail drops shadows when zoomed out. Still, shadow fill cost is the first thing to optimise when a real scene needs it: skip the interior covered by an opaque card, merge layers into one evaluation, or cache static shadows.
 
+Text (M2), `cargo bench -p astra-render --bench text`, median of 30 runs:
+
+| Stage | Result |
+|---|---|
+| Font system with installed fonts scanned | 201 ms |
+| Font system with two bundled fonts | 0.9 ms |
+| Shape and lay out 1,000 interface labels (21,390 glyphs) | 4.3 ms |
+| Draw 19,140 glyphs, first frame (104 glyph images rasterised and uploaded) | 2.0 ms CPU, 4.8 ms total |
+| Draw 19,140 glyphs, warm frame | 1.0 ms CPU, 2.3 ms total, 1 draw call |
+
 ## Candidate dependencies
 
-Each is evaluated and pinned, with `cargo add`, in the milestone that first needs it. In use so far: `winit`, `wgpu`, `bytemuck` and `pollster` in the library crates, and `png` in tests, the showcase and `tools/parity`.
+Each is evaluated and pinned, with `cargo add`, in the milestone that first needs it. In use so far: `winit`, `wgpu`, `bytemuck`, `pollster`, `parley` and `swash` in the library crates, and `png` in tests, the showcase and `tools/parity`.
 
 | Need | Candidates | Milestone |
 |---|---|---|
 | Windowing and input | `winit` 0.30 (in use) | M1 |
 | GPU | `wgpu` 31 (in use) | M1 |
-| Text shaping and layout | `cosmic-text`, `parley` | M2 |
+| Text shaping and layout | `parley` 0.14 and `swash` 0.2 (in use; chosen over `cosmic-text` by the M2 spike) | M2 |
 | Path tessellation | `lyon` | M1 or M4 |
 | Clipboard | `arboard` | M4 |
 | Native file dialogs | `rfd` | M5 |

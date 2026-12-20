@@ -236,14 +236,32 @@ From the README screenshot of 2026-04 (1918 × 1031, dark theme):
 | Viewer background | about `#767676` at the top → `#707070` at the bottom, a vertical gradient |
 | Right-hand property panel | 363 wide, starting at x = 1555 |
 | Section cards | 1 px `#5B5B5B` outline, from x = 1566 to about 1903 |
-| Slider rows | 24 high, `#4B4B4B`, 1 px lighter edge `#535353`, accent fill `#5E81AC` for the value |
+| Slider rows | 25 high, `#4B4B4B`, 1 px lighter edge `#535353`, accent fill `#5E81AC` for the value (details under "Text and row details") |
 | Row pitch | 29 px for slider rows; combo rows take 32 and button rows 30, each with 1 px of extra margin above |
 | Section spacing | first rows of the four sections at y = 110, 241, 372, 475 |
 | Node panel | from y = 812 to the status row at y ≈ 1005 |
 | Tool rail | `#111111`, about 42 × 131, with 32 px buttons every 38 px |
+
+### Text and row details, measured from the provisional reference
+
+| Item | Value |
+|---|---|
+| Interface font | Noto Sans, regular weight (inferred: single-storey g, humanist shapes, widths match to 1 px at 12 px; KDE's default) |
+| Size | 12 px (9 pt at 96 dpi) for menus, the node name, section titles, labels, values, combos and buttons |
+| Preview layer list | 10.67 px (8 pt) |
+| Resolution chips | 10 px, centred; the active chip's label is in the accent colour |
+| Rendering | Hinted, with LCD subpixel antialiasing (colour fringes on stems) |
+| Text colour | `#F4F4F5`; section titles `#FFFFFF` |
+| Menu | Baseline at y = 17; text starts at x = 40, 74, 129.3, 179; mnemonic underlines are always shown, 1 px, 2 px below the baseline, as wide as the first letter's advance |
+| Rules under the menu | 1 px `#5B5B5B` at y = 26 (x 1 to 1914) and y = 29 (x 5 to 1908) |
+| Property rows | 25 high with a 1 px `#535353` border and `#4B4B4B` interior; the value fill is accent, inside the border, 1 px corner radius, no minimum width; baseline 17 px below the row top |
+| Row text | Labels start 10.5 px into the row, values end 10 px before its right edge; combo labels start at the row edge, the combo value 6.5 px into the box; button labels are centred |
+| Section titles | Baseline 12 px above the card, starting 2 px right of the card's edge |
+| Viewer header | Horizontal gradient, from about `#3F3F3F` at the left to `#5F5F5F` at the right, under a 1 px `#2E2E2E` line |
 
 ### Progress
 
 | Date | Replica | Within ±2/255 (3D view excluded) | Main remaining differences |
 |---|---|---|---|
 | 2026-12-21 | M1 mock-up: rectangles, borders, shadows and clips only | 85.4% | Text, icons, node links and thumbnails, viewer gradient, slider value fractions |
+| 2026-12-21 | M2: text added, hinted Noto Sans; menu rules; slider rows corrected to 25 px with inset fills | 86.95% (property panel 90.9%, menu bar 98.0%) | Icons, LCD antialiasing and text gamma, viewer gradients, node links and thumbnails, rotated side-tab text |

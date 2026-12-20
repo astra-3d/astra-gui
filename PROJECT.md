@@ -4,7 +4,7 @@ Astra is an application GUI framework for Rust, in the class of Qt: windows, wid
 
 Astra covers the GUI side of Qt (Qt Widgets and Qt GUI). It does not duplicate what the Rust standard library and ecosystem already provide well, such as networking, file I/O, serialization and threading.
 
-**Status:** M1 done on macOS: a GPU-rendered window with rounded rectangles, borders, soft shadows, clips, DPI and interface scale, drawing only when needed. Windows and Linux build; their windowed path has not been run yet. No text or widgets yet.
+**Status:** M2 done on macOS: a GPU-rendered window with rounded rectangles, borders, soft shadows, clips and text (shaping, paragraph layout, a glyph atlas, crisp at fractional scales), at any DPI and interface scale, drawing only when needed. Windows and Linux build; their windowed path has not been run yet. No widgets yet.
 
 ## What Astra has to be able to build, and how that is proven
 
@@ -88,7 +88,7 @@ The working rules are in the `astra-clean-room` skill. This policy is an enginee
 |---|---|
 | **M0 Scaffold** | Workspace, layering test, docs, skills, CI definition. *Done.* |
 | **M1 Window and renderer core** | A window on all three platforms. Display list, instanced rounded rectangles, borders, layered soft shadows, clipping. Per-monitor DPI and interface scale. Headless snapshot tests and the first benchmarks. *Done on macOS; the windowed path on Windows and Linux is still to be run.* |
-| **M2 Text** | Text stack chosen by a spike. Shaping, paragraph layout, glyph atlas, crisp text at fractional scales. |
+| **M2 Text** | Text stack chosen by a spike. Shaping, paragraph layout, glyph atlas, crisp text at fractional scales. *Done on macOS.* |
 | **M3 UI core** | Signals, widget tree, layout, damage tracking, event routing, focus, layers, animation driver, semantic roles. Tests driven by synthetic events. |
 | **M4 Base widgets and theme** | Theme anchors and derivation, dark and light presets, user themes. Label, button, toggle, checkbox, slider, text field, combo, scroll area, tooltip. Widget gallery in the showcase. |
 | **M5 Application shell** | Custom title bar with native drag and snap, menu bar and menus, splitters, panel cards, tabs, tool rail, status bar, toasts, dialogs. |
@@ -109,16 +109,23 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 | 2026-12-20 | Layering is enforced by a test, not by pre-declared dependencies. | Cargo warns on unused dependencies, so stub crates declare nothing until they use it. |
 | 2026-12-21 | Astra is positioned as a Qt-class GUI framework; the Hesiod replica must match the original visually, measured by `tools/parity`. | The user's goal: prove that Hesiod-like interfaces are easy to build and look identical. |
 | 2026-12-21 | `wgpu` 31.0.1 and `winit` 0.30.13. | Latest stable releases. `winit` 0.31 is still in beta; move when it is stable. |
-| 2026-12-21 | MSRV is the highest `rust-version` among direct dependencies, currently 1.87 (from `wgpu`). Raised only when a dependency upgrade requires it. | Resolver 3 picks dependency versions that fit the MSRV, so a stale MSRV silently holds dependencies back. |
+| 2026-12-21 | MSRV is the highest `rust-version` among direct dependencies, currently 1.96 (from `parley`; it was 1.87 from `wgpu` in M1). Raised only when a dependency upgrade requires it. | Resolver 3 picks dependency versions that fit the MSRV, so a stale MSRV silently holds dependencies back. |
 | 2026-12-21 | Colours are blended in sRGB-encoded space into a non-sRGB target. | Matches Qt, browsers and design tools, so translucency and shadows look like the reference. |
 | 2026-12-21 | All M1 shapes go through one instanced pipeline with a per-instance rounded clip. | One draw call per frame and paint order for free; clips need no stencil or extra pass. |
 | 2026-12-21 | Shapes and clips are snapped to the physical pixel grid; borders are at least one physical pixel. | Crisp edges at every scale, matching how the reference renders. |
 | 2026-12-21 | Reference captures of Hesiod are kept outside the repository. | They show GPL-licensed software; `tools/parity` takes their paths instead. |
+| 2026-12-21 | Text: `parley` 0.14 for shaping and layout, `swash` 0.2 for rasterising, neither in the public API. | Spike, same 2,000 labels on this Mac: parley 4.4 µs per label against 27 µs for `cosmic-text` 0.19, with rich-text spans and inline boxes the widgets will need. Its system font scan is slower (0.2 s against 0.03 s); applications can register fonts instead, or scan off the critical path. |
+| 2026-12-21 | Glyphs are a third instance kind in the same pipeline, reading an 8-bit coverage atlas with `textureLoad`. | Text keeps the single draw call and paint order needs no batching rules. Glyph quads sit on whole pixels, so no sampler or filtering is needed. |
+| 2026-12-21 | Glyph x positions use 4 subpixel steps; baselines snap to whole physical pixels. Line metrics are rounded to whole logical pixels. | Designed spacing without a cache entry per position; crisp baselines at fractional scales; integer line metrics as in Qt. |
+| 2026-12-21 | Hinting is off by default and an option (`Renderer::set_text_hinting`, `AppOptions::text_hinting`). The Hesiod replica turns it on. | Unhinted keeps designed shapes, as macOS renders. The reference was rendered hinted on Linux; with hinting, cap heights and stems match it exactly. |
+| 2026-12-21 | Noto Sans 2.015 (hinted, Regular and Bold, OFL) is bundled in `assets/fonts` and used by tests, benchmarks and the showcase. | It is Hesiod's interface font in the reference captures, and renders must not depend on installed fonts. Provenance in `assets/README.md`. |
 
 ## Open items
 
 - **Crate name.** Whether `astra` and the `astra-*` names are free on crates.io has not been checked. `publish = false` is set workspace-wide until it is.
-- **Text stack.** Candidates are compared by a spike at the start of M2. Exact visual parity also depends on using the same font as Hesiod, which is still to be identified.
+- **Text parity details.** The reference uses LCD subpixel antialiasing and its glyphs look slightly heavier (gamma), and Qt rounds each glyph's advance to whole pixels when hinting, which makes long labels up to 2 px wider than ours. Each is a renderer or layout option still to add. The font itself is inferred (Noto Sans), not confirmed from Hesiod's build.
+- **Font scan at start-up.** Scanning installed fonts takes about 0.2 s on a Mac, which alone fills the 200 ms first-frame budget. The application runner does not create a font system yet; when it does (M3), the scan must happen in parallel with window and GPU start-up.
+- **Colour glyphs.** Emoji and other colour glyphs are not drawn yet; the atlas is coverage-only.
 - **Reference captures.** The only captures so far are two README screenshots, and they predate Hesiod's current interface (panel cards, frameless title bar). Exact parity needs captures from a pinned Hesiod build at a fixed window size, scale and project state. See [Visual parity](docs/hesiod-gui-reference.md#visual-parity).
 - **Windows and Linux windowed runs.** Only macOS (Metal) has been run. The code is platform-neutral, but nothing counts as working there until it has been seen working.
 - **Custom title bar on Linux and macOS.** Hesiod keeps the native caption there. What Astra offers per platform is decided by a spike in M5.
