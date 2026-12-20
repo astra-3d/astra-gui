@@ -109,6 +109,12 @@ pub trait Widget: Any {
     fn label(&self) -> Option<String> {
         None
     }
+
+    /// The widget's current value as text, such as a slider's number or a check box's
+    /// "checked", for assistive technology and tests.
+    fn value(&self) -> Option<String> {
+        None
+    }
 }
 
 /// A widget and its children, before they are part of a [`Ui`](crate::Ui).

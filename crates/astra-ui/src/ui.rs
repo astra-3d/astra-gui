@@ -62,6 +62,8 @@ pub struct SemanticNode {
     pub role: Role,
     /// Its label, if any.
     pub label: Option<String>,
+    /// Its value, if any.
+    pub value: Option<String>,
     /// Its rectangle.
     pub rect: Rect,
     /// Depth in the tree; layer roots and the root are 0.
@@ -927,6 +929,7 @@ impl Ui {
                 id,
                 role: widget.role(),
                 label: widget.label(),
+                value: widget.value(),
                 rect: node.rect,
                 depth,
                 focusable: widget.accepts_focus(),
