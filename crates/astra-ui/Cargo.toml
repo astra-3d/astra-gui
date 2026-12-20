@@ -23,3 +23,7 @@ astra-layout.workspace = true
 astra-reactive.workspace = true
 astra-render.workspace = true
 astra-text.workspace = true
+
+[[bench]]
+name = "frame"
+harness = false

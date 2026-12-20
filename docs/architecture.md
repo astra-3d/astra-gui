@@ -49,6 +49,27 @@ Scopes own reactive nodes. Removing a subtree disposes its scope, which drops it
 
 The runtime is single-threaded. Signals are not `Send`. Background work, such as an application evaluating its graph, runs on its own threads and posts results through the event loop, where they are written to signals on the UI thread.
 
+### As built in M3
+
+**Reactive runtime** (`astra-reactive`). Signals, memos, effects, trackers and scopes live in a thread-local arena; handles are `Copy` and carry a generation, so a handle to a disposed node panics instead of reading another node's value. Writing a signal marks direct subscribers dirty and their dependents "check"; a memo recomputes only when pulled and only if a source really changed, and stops propagation when its new value equals the old. Effects run after the write, once each, in a queue; `batch` defers them to the end of a group of writes. A tracker runs a closure, records what it read, and calls its callback the first time any of that changes, then forgets its sources until it tracks again.
+
+**Layout** (`astra-layout`). Pure functions. `distribute` gives each item its preferred size, then hands spare room to items with stretch in proportion to it, up to their maximum and redistributing what a capped item could not take; when room is short it takes from each item in proportion to how far it can shrink, never below the minimum. Sizes are rounded so that running totals round consistently, which keeps every boundary on a whole pixel with no gaps. `BoxLayout` (row or column, spacing, padding, alignment along and across) and `StackLayout` are built on it.
+
+**Widget tree** (`astra-ui`). A `Ui` holds widgets in an arena of nodes with generation-checked `WidgetId`s. Each node has its own reactive scope, a layout tracker, a paint tracker, its size hint, rectangle and display-list fragment, and four flags: needs layout, a descendant needs layout, needs paint, a descendant needs paint. Trackers do not touch the tree; they push the widget's id into a shared list that the `Ui` drains before each pass, so marking dirty never re-enters the tree.
+
+A frame runs animation callbacks, then:
+
+1. **Measure**, children before parents, visiting only paths to widgets that need layout. A parent is measured again only if it is dirty itself or a child's hint changed.
+2. **Arrange**, parents before children. A widget is arranged again if it is dirty or its rectangle changed; a child whose rectangle did not change is not visited.
+3. **Paint**, visiting only paths to widgets that need paint. A widget that moved repaints.
+4. **Assemble** the frame's display list from the fragments, in tree order, root then layers, wrapping clipped children in a clip. Skipped when nothing was painted.
+
+Input arrives as `InputEvent`s in logical pixels. Pointer events go to the topmost widget hit, or to the widget that captured the pointer by handling a press, and bubble to ancestors until one stops them. Hover is the path from the root to the widget under the pointer; widgets entering or leaving it get `PointerEnter` or `PointerLeave` and repaint. A primary press focuses the nearest focusable widget on the path; Tab and Shift-Tab move focus in tree order, confined to the topmost layer when one is open. Keys go to the focused widget and bubble. Layers are extra roots above the main tree, hit and drawn after it.
+
+`Ui::semantics` lists every widget with its role, label, rectangle, depth and focus state: the shape the accessibility bridge will consume in M8.
+
+**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, and updates the window's cursor.
+
 ## Styling model
 
 There is no stylesheet. Styling is three steps of plain Rust.
@@ -162,8 +183,8 @@ These are targets. Each is checked by a benchmark or a counter as soon as the co
 
 | Budget | Target | Measured |
 |---|---|---|
-| Idle | No frames and no periodic wake-ups while nothing changes | 2 frames in 10 s, both at window creation; none afterwards (`showcase --idle 10`, M1) |
-| Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame | Not yet: needs the UI core |
+| Idle | No frames and no periodic wake-ups while nothing changes | 2 frames in 10 s, both at window creation; none afterwards (`showcase --idle 10`, M1). With the widget tree: 2 frames in 4 s (`tiles --exit-after 4`, M3), and an idle `Ui::frame` visits nothing |
+| Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame | Not yet measured on the shell. On a synthetic tree of 10,101 widgets: 0.1 ms for a repaint or a column relayout, 1.2 ms for a full relayout and repaint (`astra-ui` bench `frame`, M3) |
 | Steady-state frame | No heap allocation when painting an unchanged tree | Instance preparation reuses its buffers (unit test); the whole frame is not checked yet |
 | Draw calls | Proportional to layers × primitive kinds, independent of widget count | 1 draw call for any number of shapes (M1) |
 | Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU | Not yet: needs the canvas |
@@ -192,6 +213,23 @@ Text (M2), `cargo bench -p astra-render --bench text`, median of 30 runs:
 | Shape and lay out 1,000 interface labels (21,390 glyphs) | 4.3 ms |
 | Draw 19,140 glyphs, first frame (104 glyph images rasterised and uploaded) | 2.0 ms CPU, 4.8 ms total |
 | Draw 19,140 glyphs, warm frame | 1.0 ms CPU, 2.3 ms total, 1 draw call |
+
+### UI core benchmark
+
+`cargo bench -p astra-ui --bench frame`, release build, Apple M1 Pro, 2026-12-21, median of 40 runs. UI-thread work only (event routing, layout, paint recording, assembly); drawing is covered above. The tree is 100 columns of 100 rows, 10,101 widgets, each row reading a height signal while measuring and a colour signal while painting.
+
+| Frame | Time | Measured | Arranged | Painted |
+|---|---|---|---|---|
+| Build the tree | 2.3 ms | | | |
+| First frame | 2.7 ms | 10,101 | 10,101 | 10,101 |
+| Nothing changed | under 1 µs | 0 | 0 | 0 |
+| One colour signal changes | 0.11 ms | 0 | 0 | 1 |
+| 100 colour signals change | 0.15 ms | 0 | 0 | 100 |
+| One height signal changes | 0.11 ms | 3 | 52 | 51 |
+| Pointer moves to another row | 0.10 ms | 0 | 0 | 2 |
+| Window resized | 1.2 ms | 1 | 10,101 | 10,101 |
+
+Almost all of the 0.1 ms in the middle rows is assembling the frame list from 10,000 fragments.
 
 ## Candidate dependencies
 

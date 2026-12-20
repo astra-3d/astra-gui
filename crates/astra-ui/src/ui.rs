@@ -43,6 +43,8 @@ struct Node {
     /// Some descendant's layout is out of date.
     subtree_layout_dirty: bool,
     paint_dirty: bool,
+    /// Some descendant needs paint.
+    subtree_paint_dirty: bool,
     /// The widget's drawing, kept until it repaints. Taken out while it paints.
     fragment: DisplayList,
     scope: Scope,
@@ -302,6 +304,7 @@ impl Ui {
             layout_dirty: true,
             subtree_layout_dirty: false,
             paint_dirty: true,
+            subtree_paint_dirty: false,
             fragment: DisplayList::new(),
             scope,
             layout_tracker,
@@ -315,6 +318,7 @@ impl Ui {
         if let Some(p) = parent.and_then(|p| self.node_mut(p)) {
             p.children.push(id);
         }
+        self.mark_paint(id);
         scope.run(|| {
             self.with_widget(id, |widget, ui| widget.mounted(&mut EventCx { ui, id }));
         });
@@ -355,7 +359,6 @@ impl Ui {
             return;
         };
         node.layout_dirty = true;
-        node.paint_dirty = true;
         let mut parent = node.parent;
         while let Some(p) = parent.and_then(|p| self.node_mut(p)) {
             if p.subtree_layout_dirty {
@@ -364,12 +367,22 @@ impl Ui {
             p.subtree_layout_dirty = true;
             parent = p.parent;
         }
+        self.mark_paint(id);
     }
 
     pub(crate) fn mark_paint(&mut self, id: WidgetId) {
-        if let Some(node) = self.node_mut(id) {
-            node.paint_dirty = true;
-            self.list_stale = true;
+        let Some(node) = self.node_mut(id) else {
+            return;
+        };
+        node.paint_dirty = true;
+        let mut parent = node.parent;
+        self.list_stale = true;
+        while let Some(p) = parent.and_then(|p| self.node_mut(p)) {
+            if p.subtree_paint_dirty {
+                break;
+            }
+            p.subtree_paint_dirty = true;
+            parent = p.parent;
         }
     }
 
@@ -507,16 +520,19 @@ impl Ui {
             return;
         };
         let moved = node.rect != rect;
-        if moved {
-            node.rect = rect;
-            node.paint_dirty = true;
-        }
+        node.rect = rect;
         let needs = moved || node.layout_dirty;
         let descend = node.subtree_layout_dirty;
         node.layout_dirty = false;
         node.subtree_layout_dirty = false;
+        if !needs && !descend {
+            return;
+        }
         let children = node.children.clone();
         let tracker = node.layout_tracker;
+        if moved {
+            self.mark_paint(id);
+        }
         if needs {
             stats.arranged += 1;
             let hints: Vec<SizeHint> = children
@@ -550,6 +566,8 @@ impl Ui {
         let Some(node) = self.node_mut(id) else {
             return;
         };
+        let descend = node.subtree_paint_dirty;
+        node.subtree_paint_dirty = false;
         if node.paint_dirty {
             node.paint_dirty = false;
             let rect = node.rect;
@@ -571,8 +589,13 @@ impl Ui {
                 node.fragment = list;
             }
         }
-        for child in self.children(id).to_vec() {
-            self.paint(child, stats);
+        if descend {
+            // Painting cannot add or remove widgets, so the child list is stable here.
+            let count = self.children(id).len();
+            for i in 0..count {
+                let child = self.children(id)[i];
+                self.paint(child, stats);
+            }
         }
     }
 

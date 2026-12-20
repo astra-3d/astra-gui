@@ -4,7 +4,7 @@ An application GUI framework for Rust, in the class of Qt: performance-first, fu
 
 The goal it is measured against: rebuild the interface of the Qt application [Hesiod](https://github.com/ottolink-dev/Hesiod) with Astra's public API, and match it pixel for pixel.
 
-**Status: M2.** A GPU-rendered window with rounded rectangles, borders, soft shadows, clips and text, at any DPI and interface scale, drawing only when needed. No widgets yet. See [PROJECT.md](PROJECT.md) for the goals and the roadmap.
+**Status: M3.** A GPU-rendered window with shapes, shadows, clips and text, and the UI core under it: reactive signals, a Qt-style layout solver, a retained widget tree that relayouts and repaints only what changed, and input routing with hover, pointer capture, focus and overlay layers. The standard widgets come next (M4). See [PROJECT.md](PROJECT.md) for the goals and the roadmap.
 
 ## Layout
 
