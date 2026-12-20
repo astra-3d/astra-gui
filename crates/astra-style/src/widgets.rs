@@ -1,0 +1,459 @@
+//! One style struct per widget, and the default resolver for each: a plain function from
+//! the theme, its palette and the widget's interaction state to concrete values.
+//!
+//! Widgets paint only with what their style holds. An application changes a widget's
+//! look by setting fields on the resolved struct or by supplying its own resolver; it
+//! never needs to know how a default was derived.
+
+use astra_core::{Color, TextStyle};
+
+use crate::palette::Palette;
+use crate::theme::Theme;
+
+/// The interaction state a style is resolved for.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct Interaction {
+    /// The pointer is over the widget.
+    pub hovered: bool,
+    /// The widget is being pressed or dragged.
+    pub pressed: bool,
+    /// The widget has keyboard focus.
+    pub focused: bool,
+    /// The widget does not accept input.
+    pub disabled: bool,
+    /// The widget is on, checked or selected.
+    pub selected: bool,
+}
+
+/// A theme together with its derived palette: what resolvers read. Built once per theme
+/// change with [`Styles::new`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Styles {
+    /// The theme.
+    pub theme: Theme,
+    /// Its palette.
+    pub palette: Palette,
+}
+
+impl Styles {
+    /// Derives the palette for `theme`.
+    #[must_use]
+    pub fn new(theme: Theme) -> Self {
+        let palette = theme.palette();
+        Self { theme, palette }
+    }
+}
+
+impl Default for Styles {
+    fn default() -> Self {
+        Self::new(Theme::default())
+    }
+}
+
+/// The role of a piece of text, which decides its style and colour.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TextRole {
+    /// Ordinary interface text.
+    #[default]
+    Body,
+    /// Titles of sections and panels.
+    Title,
+    /// Secondary text.
+    Muted,
+    /// Dense lists.
+    Small,
+    /// Chips and badges.
+    Caption,
+}
+
+/// How a label looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LabelStyle {
+    /// Font, size and weight.
+    pub text: TextStyle,
+    /// Colour.
+    pub color: Color,
+}
+
+impl LabelStyle {
+    /// The default look for `role`.
+    #[must_use]
+    pub fn resolve(styles: &Styles, role: TextRole, state: Interaction) -> Self {
+        let (t, p) = (&styles.theme.typography, &styles.palette);
+        let (text, color) = match role {
+            TextRole::Body => (t.body.clone(), p.anchors.text),
+            TextRole::Title => (t.title.clone(), p.text_strong),
+            TextRole::Muted => (t.body.clone(), p.anchors.text_muted),
+            TextRole::Small => (t.small.clone(), p.anchors.text),
+            TextRole::Caption => (t.caption.clone(), p.anchors.text),
+        };
+        let color = if state.disabled {
+            p.text_disabled
+        } else {
+            color
+        };
+        Self { text, color }
+    }
+}
+
+/// The box shared by buttons, fields, slider rows and combo boxes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FrameStyle {
+    /// Interior.
+    pub background: Color,
+    /// Outline colour.
+    pub border: Color,
+    /// Outline width; zero for none.
+    pub border_width: f32,
+    /// Corner radius.
+    pub radius: f32,
+    /// Keyboard focus ring colour, drawn when focused. Transparent for none.
+    pub focus_ring: Color,
+    /// Focus ring width.
+    pub focus_ring_width: f32,
+}
+
+impl FrameStyle {
+    /// The default control frame.
+    #[must_use]
+    pub fn control(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let background = if state.disabled {
+            p.field.mix(p.anchors.surface, 0.5)
+        } else if state.pressed {
+            p.field.mix(p.pressed, 0.5)
+        } else if state.hovered {
+            p.field_hover
+        } else {
+            p.field
+        };
+        Self {
+            background,
+            border: p.field_border,
+            border_width: m.border_width,
+            radius: m.control_radius,
+            focus_ring: if state.focused {
+                p.anchors.accent
+            } else {
+                Color::TRANSPARENT
+            },
+            focus_ring_width: m.focus_ring_width,
+        }
+    }
+}
+
+/// How a push button looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ButtonStyle {
+    /// The box.
+    pub frame: FrameStyle,
+    /// Label font.
+    pub text: TextStyle,
+    /// Label colour.
+    pub text_color: Color,
+    /// Preferred height.
+    pub height: f32,
+    /// Horizontal space between the edge and the label.
+    pub padding: f32,
+}
+
+impl ButtonStyle {
+    /// The default button.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        Self {
+            frame: FrameStyle::control(styles, state),
+            text: styles.theme.typography.body.clone(),
+            text_color: if state.disabled {
+                p.text_disabled
+            } else {
+                p.anchors.text
+            },
+            height: m.control_height,
+            padding: m.control_padding,
+        }
+    }
+}
+
+/// How a slider row looks: a field-like box with a value fill, a label at the left and
+/// the value at the right, as in the reference's attribute panels.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SliderStyle {
+    /// The box.
+    pub frame: FrameStyle,
+    /// The value fill, drawn inside the outline.
+    pub fill: Color,
+    /// Corner radius of the fill.
+    pub fill_radius: f32,
+    /// Label and value font.
+    pub text: TextStyle,
+    /// Label colour.
+    pub label_color: Color,
+    /// Value colour.
+    pub value_color: Color,
+    /// From the left edge to the label.
+    pub label_inset: f32,
+    /// From the value to the right edge.
+    pub value_inset: f32,
+    /// Preferred height.
+    pub height: f32,
+}
+
+impl SliderStyle {
+    /// The default slider row.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let text_color = if state.disabled {
+            p.text_disabled
+        } else {
+            p.anchors.text
+        };
+        let fill = if state.disabled {
+            p.anchors.accent.mix(p.field, 0.6)
+        } else if state.pressed || state.hovered {
+            p.anchors.accent.mix(Color::WHITE, 0.08)
+        } else {
+            p.anchors.accent
+        };
+        Self {
+            frame: FrameStyle::control(
+                styles,
+                Interaction {
+                    // The fill shows the interaction; the box keeps its colour.
+                    hovered: false,
+                    pressed: false,
+                    ..state
+                },
+            ),
+            fill,
+            fill_radius: m.fill_radius,
+            text: styles.theme.typography.body.clone(),
+            label_color: text_color,
+            value_color: text_color,
+            // Measured: labels start 10.5 px into the row, values end 10 px before it.
+            label_inset: m.control_padding + 0.5,
+            value_inset: m.control_padding,
+            height: m.control_height,
+        }
+    }
+}
+
+/// How a combo box looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ComboStyle {
+    /// The box.
+    pub frame: FrameStyle,
+    /// Value font.
+    pub text: TextStyle,
+    /// Value colour.
+    pub text_color: Color,
+    /// From the box's left edge to the value.
+    pub text_inset: f32,
+    /// The drop-down arrow.
+    pub arrow: Color,
+    /// Preferred height.
+    pub height: f32,
+}
+
+impl ComboStyle {
+    /// The default combo box.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let text_color = if state.disabled {
+            p.text_disabled
+        } else {
+            p.anchors.text
+        };
+        Self {
+            frame: FrameStyle::control(styles, state),
+            text: styles.theme.typography.body.clone(),
+            text_color,
+            // Measured: the value starts 6.5 px into the box.
+            text_inset: 6.5,
+            arrow: text_color,
+            height: m.control_height,
+        }
+    }
+}
+
+/// How a check box looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CheckStyle {
+    /// The indicator box.
+    pub frame: FrameStyle,
+    /// The indicator's interior when checked.
+    pub checked_background: Color,
+    /// The check mark.
+    pub mark: Color,
+    /// Side of the indicator.
+    pub size: f32,
+    /// Label font.
+    pub text: TextStyle,
+    /// Label colour.
+    pub text_color: Color,
+    /// Between the indicator and the label.
+    pub gap: f32,
+}
+
+impl CheckStyle {
+    /// The default check box.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        Self {
+            frame: FrameStyle::control(styles, state),
+            checked_background: if state.disabled {
+                p.anchors.accent.mix(p.field, 0.6)
+            } else {
+                p.anchors.accent
+            },
+            mark: p.on_accent,
+            size: m.check_size,
+            text: styles.theme.typography.body.clone(),
+            text_color: if state.disabled {
+                p.text_disabled
+            } else {
+                p.anchors.text
+            },
+            gap: m.spacing,
+        }
+    }
+}
+
+/// How a titled section card looks: a title above an outlined card.
+#[derive(Clone, Debug, PartialEq)]
+pub struct CardStyle {
+    /// Interior; transparent to show the surface beneath.
+    pub background: Color,
+    /// Outline colour.
+    pub border: Color,
+    /// Outline width.
+    pub border_width: f32,
+    /// Corner radius.
+    pub radius: f32,
+    /// Between the outer edge and the content.
+    pub padding: astra_core::Insets,
+    /// Space between consecutive children.
+    pub spacing: f32,
+    /// Title font.
+    pub title: TextStyle,
+    /// Title colour.
+    pub title_color: Color,
+    /// Vertical space the title takes above the card.
+    pub title_height: f32,
+    /// From the title's baseline to the card's top edge.
+    pub title_baseline_gap: f32,
+    /// From the card's left edge to the title.
+    pub title_inset: f32,
+}
+
+impl CardStyle {
+    /// The default section card.
+    #[must_use]
+    pub fn resolve(styles: &Styles) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        Self {
+            background: Color::TRANSPARENT,
+            border: p.anchors.border,
+            border_width: m.border_width,
+            radius: m.card_radius,
+            padding: m.card_padding,
+            spacing: m.row_spacing,
+            title: styles.theme.typography.title.clone(),
+            title_color: p.text_strong,
+            title_height: m.section_title_height,
+            // Measured: the title's baseline is 12 px above the card, 2 px in.
+            title_baseline_gap: 12.0,
+            title_inset: 2.0,
+        }
+    }
+}
+
+/// How a panel background looks.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PanelStyle {
+    /// Interior.
+    pub background: Color,
+}
+
+impl PanelStyle {
+    /// A panel on the surface colour.
+    #[must_use]
+    pub fn surface(styles: &Styles) -> Self {
+        Self {
+            background: styles.palette.anchors.surface,
+        }
+    }
+
+    /// The workspace base beneath panels.
+    #[must_use]
+    pub fn base(styles: &Styles) -> Self {
+        Self {
+            background: styles.palette.anchors.background,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn states_change_the_look_in_both_presets() {
+        for theme in [Theme::dark(), Theme::light()] {
+            let styles = Styles::new(theme);
+            let rest = ButtonStyle::resolve(&styles, Interaction::default());
+            let hover = ButtonStyle::resolve(
+                &styles,
+                Interaction {
+                    hovered: true,
+                    ..Default::default()
+                },
+            );
+            let pressed = ButtonStyle::resolve(
+                &styles,
+                Interaction {
+                    pressed: true,
+                    ..Default::default()
+                },
+            );
+            let disabled = ButtonStyle::resolve(
+                &styles,
+                Interaction {
+                    disabled: true,
+                    ..Default::default()
+                },
+            );
+            let focused = ButtonStyle::resolve(
+                &styles,
+                Interaction {
+                    focused: true,
+                    ..Default::default()
+                },
+            );
+            assert_ne!(rest.frame.background, hover.frame.background);
+            assert_ne!(hover.frame.background, pressed.frame.background);
+            assert_ne!(rest.text_color, disabled.text_color);
+            assert_eq!(rest.frame.focus_ring.a, 0.0);
+            assert!(focused.frame.focus_ring.a > 0.0);
+        }
+    }
+
+    #[test]
+    fn slider_rows_match_the_reference() {
+        let styles = Styles::default();
+        let s = SliderStyle::resolve(&styles, Interaction::default());
+        assert_eq!(s.frame.background.to_rgba8()[..3], [0x4B, 0x4B, 0x4B]);
+        assert_eq!(s.frame.border.to_rgba8()[..3], [0x53, 0x53, 0x53]);
+        assert_eq!(s.fill, styles.palette.anchors.accent);
+        assert_eq!((s.height, s.label_inset, s.value_inset), (25.0, 10.5, 10.0));
+    }
+
+    #[test]
+    fn metrics_are_logical_and_do_not_depend_on_preset() {
+        assert_eq!(Theme::dark().metrics, Theme::light().metrics);
+    }
+}

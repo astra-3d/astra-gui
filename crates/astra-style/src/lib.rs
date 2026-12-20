@@ -9,13 +9,29 @@
 //!   interaction state by ordinary Rust functions.
 //! - The user interface scale: [`UiScale`].
 //!
-//! Only the interface scale exists so far. The theme and widget styles arrive in M4.
+//! ```
+//! use astra_style::{ButtonStyle, Interaction, Styles, Theme};
+//!
+//! let styles = Styles::new(Theme::light());
+//! let hovered = Interaction { hovered: true, ..Default::default() };
+//! let button = ButtonStyle::resolve(&styles, hovered);
+//! assert_eq!(button.frame.background, styles.palette.field_hover);
+//! ```
 //!
 //! # Does not own
 //!
 //! Widget behaviour or painting. A style struct says what a widget looks like, not how
 //! it is drawn. Widgets must not hard-code a colour or a metric; they read them from here.
 
+mod palette;
 mod scale;
+mod theme;
+mod widgets;
 
+pub use palette::{Palette, name_color};
 pub use scale::{Sanitized, UiScale};
+pub use theme::{Anchors, Metrics, Motion, Theme, ThemeKind, Typography};
+pub use widgets::{
+    ButtonStyle, CardStyle, CheckStyle, ComboStyle, FrameStyle, Interaction, LabelStyle,
+    PanelStyle, SliderStyle, Styles, TextRole,
+};

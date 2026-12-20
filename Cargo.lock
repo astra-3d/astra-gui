@@ -169,6 +169,9 @@ dependencies = [
 [[package]]
 name = "astra-style"
 version = "0.0.0"
+dependencies = [
+ "astra-core",
+]
 
 [[package]]
 name = "astra-text"
@@ -187,6 +190,7 @@ dependencies = [
  "astra-layout",
  "astra-reactive",
  "astra-render",
+ "astra-style",
  "astra-text",
 ]
 
