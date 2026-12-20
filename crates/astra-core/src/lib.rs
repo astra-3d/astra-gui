@@ -17,11 +17,13 @@
 //! dependencies and must stay that way: every other crate depends on it.
 
 mod color;
+mod easing;
 mod font;
 mod geometry;
 mod input;
 
 pub use color::Color;
+pub use easing::Easing;
 pub use font::{FontFamily, FontStyle, FontWeight, LineHeight, TextAlign, TextStyle};
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
 pub use input::{CursorIcon, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};

@@ -92,6 +92,48 @@ impl Color {
         self.with_alpha(self.a * factor)
     }
 
+    /// A colour from hue (degrees, any value, wrapped), saturation and lightness (both
+    /// 0 to 1, clamped), opaque. HSL is defined on sRGB-encoded values, as in CSS and
+    /// design tools.
+    #[must_use]
+    pub fn from_hsl(hue: f32, saturation: f32, lightness: f32) -> Self {
+        let h = hue.rem_euclid(360.0) / 60.0;
+        let s = saturation.clamp(0.0, 1.0);
+        let l = lightness.clamp(0.0, 1.0);
+        let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
+        let x = c * (1.0 - (h % 2.0 - 1.0).abs());
+        let (r, g, b) = match h as u32 {
+            0 => (c, x, 0.0),
+            1 => (x, c, 0.0),
+            2 => (0.0, c, x),
+            3 => (0.0, x, c),
+            4 => (x, 0.0, c),
+            _ => (c, 0.0, x),
+        };
+        let m = l - c / 2.0;
+        Self::rgba(r + m, g + m, b + m, 1.0)
+    }
+
+    /// Relative luminance as WCAG defines it, from 0 (black) to 1 (white).
+    #[must_use]
+    pub fn luminance(self) -> f32 {
+        let lin = |c: f32| {
+            if c <= 0.040_45 {
+                c / 12.92
+            } else {
+                ((c + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        0.2126 * lin(self.r) + 0.7152 * lin(self.g) + 0.0722 * lin(self.b)
+    }
+
+    /// WCAG contrast ratio between two opaque colours, from 1 to 21. Body text needs 4.5.
+    #[must_use]
+    pub fn contrast(self, other: Color) -> f32 {
+        let (a, b) = (self.luminance(), other.luminance());
+        (a.max(b) + 0.05) / (a.min(b) + 0.05)
+    }
+
     /// Moves `t` of the way from `self` to `other`, on every channel including alpha, in
     /// sRGB-encoded space. `t` is clamped to `0.0..=1.0`.
     ///
@@ -172,5 +214,24 @@ mod tests {
     fn premultiplication() {
         let c = Color::rgba(1.0, 0.5, 0.0, 0.5).premultiplied();
         assert_eq!(c, [0.5, 0.25, 0.0, 0.5]);
+    }
+
+    #[test]
+    fn hsl_primaries_and_contrast() {
+        assert_eq!(Color::from_hsl(0.0, 1.0, 0.5).to_rgba8(), [255, 0, 0, 255]);
+        assert_eq!(
+            Color::from_hsl(120.0, 1.0, 0.5).to_rgba8(),
+            [0, 255, 0, 255]
+        );
+        assert_eq!(
+            Color::from_hsl(-120.0, 1.0, 0.5).to_rgba8(),
+            [0, 0, 255, 255]
+        );
+        assert_eq!(
+            Color::from_hsl(77.0, 0.0, 0.5).to_rgba8(),
+            [128, 128, 128, 255]
+        );
+        assert!((Color::BLACK.contrast(Color::WHITE) - 21.0).abs() < 0.01);
+        assert!((Color::WHITE.contrast(Color::WHITE) - 1.0).abs() < 1e-6);
     }
 }
