@@ -21,11 +21,16 @@ Then confirm the build itself is quiet. Cargo's own manifest lints, such as unus
 cargo build --workspace --all-features 2>&1 | grep -c warning   # expect 0
 ```
 
-If the change touched anything visible, also run the showcase and look at it. Passing tests do not show that a widget looks or feels right.
+GPU tests skip with a message when no adapter exists. Check the test output for "skipping GPU tests": a run that skipped them is not evidence about rendering. `ASTRA_REQUIRE_GPU=1` turns the skip into a failure.
+
+If the change touched anything visible, also look at it. Passing tests do not show that something looks or feels right.
 
 ```sh
-cargo run -p showcase
+cargo run -p showcase                                   # in a window
+cargo run -p showcase -- --screenshot /tmp/astra.png    # offscreen, then open the PNG
 ```
+
+The GPU tests write their images to `target/tmp/astra-render-snapshots/`. If the change affects the Hesiod replica, run `tools/parity` against the reference capture and report the before and after figures (see `docs/hesiod-gui-reference.md`, "Visual parity").
 
 ## When a check fails
 

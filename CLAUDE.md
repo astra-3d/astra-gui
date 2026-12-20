@@ -1,6 +1,6 @@
 # Astra
 
-A pure-Rust GUI library: `winit` + `wgpu`, an Astra-owned 2D renderer, a retained widget tree driven by reactive signals, and typed styling with no CSS. The capability target is the interface of the Qt application Hesiod.
+A pure-Rust, Qt-class GUI framework: `winit` + `wgpu`, an Astra-owned 2D renderer, a retained widget tree driven by reactive signals, and typed styling with no CSS. The proof of the framework is a replica of the Qt application Hesiod, built only with Astra's public API and measured against Hesiod pixel by pixel with `tools/parity`.
 
 Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and open items. `docs/architecture.md` has the design. `docs/hesiod-gui-reference.md` has the parity target.
 
@@ -10,7 +10,8 @@ Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
-cargo run -p showcase
+cargo run -p showcase                         # add --screenshot out.png for offscreen
+cargo run -p parity -- reference.png out.png  # visual parity against a capture
 ```
 
 All three checks must pass before a commit. The `astra-check` skill has the details.

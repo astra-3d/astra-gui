@@ -31,9 +31,23 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          # Linux gets a software Vulkan driver (lavapipe), so the GPU tests must run there.
+          - os: ubuntu-latest
+            require_gpu: "1"
+          # Hosted macOS and Windows runners may or may not expose a usable adapter; the
+          # GPU tests skip with a message when none is found.
+          - os: macos-latest
+            require_gpu: "0"
+          - os: windows-latest
+            require_gpu: "0"
+    env:
+      ASTRA_REQUIRE_GPU: ${{ matrix.require_gpu }}
     steps:
       - uses: actions/checkout@v4
+      - name: Install software Vulkan driver
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - name: Install toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2

@@ -1,6 +1,6 @@
 # Astra architecture
 
-This document describes the intended design. As of M0 none of it is implemented; the crates are stubs. Where a number or a library is a target or a candidate rather than a measured or chosen fact, it says so.
+This document describes the intended design. As of M1 the renderer core, the platform layer's window lifecycle and a paint-closure application runner exist; everything above them is still a stub. Where a number or a library is a target or a candidate rather than a measured or chosen fact, it says so.
 
 ## Layers
 
@@ -90,6 +90,15 @@ Batching sorts by layer and pipeline while preserving paint order wherever primi
 
 The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL as a fallback. Surface loss, device loss and resize are handled inside the renderer and never panic.
 
+### As built in M1
+
+- Rounded rectangles (fill and inside border) and soft shadows share **one instanced pipeline**: a frame is one draw call, and paint order is simply instance order. Text and paths will add pipelines, and with them the ordering problem described above.
+- Each instance carries **one rounded clip**, evaluated in the fragment shader. Nested clips are intersected on the CPU. When one clip contains the other, the inner clip's radii are exact; when two rounded clips only partly overlap, their intersection is drawn with square corners.
+- Preparation (scaling, snapping to the physical pixel grid, clip resolution, culling) is pure CPU code in `prepare.rs`, unit-tested without a GPU, and allocation-free once its buffers have grown.
+- Shadows apply the Gaussian's cumulative distribution to the shape's signed distance. That is exact for straight edges and slightly soft at corners and for shapes much smaller than the blur.
+- Colours are blended in sRGB-encoded space into a non-sRGB target view, like Qt and browsers.
+- Not yet: retained per-widget fragments and partial uploads (the whole instance buffer is uploaded each frame), damage-limited presentation, strokes, paths, images, glyphs, opacity layers and device-loss recovery.
+
 ## Text
 
 `astra-text` is renderer-independent. It shapes and lays out text and rasterises glyphs into a CPU cache; the renderer uploads them to its atlas. The editing model (cursor, selection, word and line movement, composition ranges for IME) is also here, so that text fields in `astra-widgets` stay thin.
@@ -134,32 +143,44 @@ Library crates return typed errors for conditions an application can meet in nor
 |---|---|---|
 | Layering | `crates/astra/tests/layering.rs` | M0 |
 | Unit tests | each crate | M0 |
-| Renderer snapshots: headless render compared with a reference image within a tolerance | `astra-render` | M1 |
+| Renderer snapshots: headless render checked at chosen pixels, and written as PNG for review. Comparison with stored reference images comes once the look stabilises | `astra-render` | M1 |
 | Benchmarks against the budgets below | `astra-render`, later `astra-ui`, `astra-canvas` | M1 |
 | Layout golden tests | `astra-layout` | M3 |
 | Interaction tests with synthetic events, asserting on state and display list | `astra-ui`, `astra-widgets` | M3 |
 
 ## Performance budgets
 
-These are targets. Nothing has been measured yet. Each is checked by a benchmark or a counter as soon as the code it describes exists, and revised with evidence.
+These are targets. Each is checked by a benchmark or a counter as soon as the code it describes exists, and revised with evidence.
 
-| Budget | Target |
-|---|---|
-| Idle | No frames and no periodic wake-ups while nothing changes |
-| Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame |
-| Steady-state frame | No heap allocation when painting an unchanged tree |
-| Draw calls | Proportional to layers × primitive kinds, independent of widget count |
-| Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU |
-| Cold start | First frame under 200 ms in a release build |
+| Budget | Target | Measured |
+|---|---|---|
+| Idle | No frames and no periodic wake-ups while nothing changes | 2 frames in 10 s, both at window creation; none afterwards (`showcase --idle 10`, M1) |
+| Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame | Not yet: needs the UI core |
+| Steady-state frame | No heap allocation when painting an unchanged tree | Instance preparation reuses its buffers (unit test); the whole frame is not checked yet |
+| Draw calls | Proportional to layers × primitive kinds, independent of widget count | 1 draw call for any number of shapes (M1) |
+| Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU | Not yet: needs the canvas |
+| Cold start | First frame under 200 ms in a release build | Not measured yet |
+
+### Renderer benchmark, M1
+
+`cargo bench -p astra-render --bench shapes`. Release build, Apple M1 Pro (Metal, integrated GPU), offscreen target 2560 × 1600 at scale 2. Median of 40 runs, 2026-12-21.
+
+| Scene | Instances | Record | Prepare, upload, encode (CPU) | GPU |
+|---|---|---|---|---|
+| 1,000 cards, 1 shadow layer | 2,000 | 0.004 ms | 0.105 ms | 0.67 ms |
+| 10,000 cards, 1 shadow layer | 20,000 | 0.043 ms | 0.65 ms | 2.9 ms |
+| 10,000 cards, 4 shadow layers | 50,000 | 0.11 ms | 1.65 ms | 20.3 ms |
+
+The last row is a known hotspot. Each shadow quad extends three standard deviations beyond its card, so a dense grid of cards with four layered shadows overdraws every pixel many times, and each shadow fragment evaluates an exponential. Real scenes are far less dense, and the canvas's level of detail drops shadows when zoomed out. Still, shadow fill cost is the first thing to optimise when a real scene needs it: skip the interior covered by an opaque card, merge layers into one evaluation, or cache static shadows.
 
 ## Candidate dependencies
 
-None is in the workspace yet. Each is evaluated and pinned, with `cargo add`, in the milestone that first needs it.
+Each is evaluated and pinned, with `cargo add`, in the milestone that first needs it. In use so far: `winit`, `wgpu`, `bytemuck` and `pollster` in the library crates, and `png` in tests, the showcase and `tools/parity`.
 
 | Need | Candidates | Milestone |
 |---|---|---|
-| Windowing and input | `winit` (decided) | M1 |
-| GPU | `wgpu` (decided) | M1 |
+| Windowing and input | `winit` 0.30 (in use) | M1 |
+| GPU | `wgpu` 31 (in use) | M1 |
 | Text shaping and layout | `cosmic-text`, `parley` | M2 |
 | Path tessellation | `lyon` | M1 or M4 |
 | Clipboard | `arboard` | M4 |

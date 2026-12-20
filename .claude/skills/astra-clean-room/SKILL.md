@@ -42,6 +42,14 @@ Code derived from those projects would have to carry their licence, which would 
 
 If you notice that something you wrote follows their code closely, stop, delete it, describe the behaviour in the reference document, and implement again from that description.
 
+## Screenshots and visual comparison
+
+Matching Hesiod's look is measured with `tools/parity` against reference captures (see "Visual parity" in `docs/hesiod-gui-reference.md`).
+
+- Captures of Hesiod stay outside the repository, for example in a scratch directory. Pass their paths to the tool. Never commit them, and never add them to test fixtures.
+- Measuring a capture (positions, sizes, colours) and recording the numbers in the reference document is allowed; that is observation.
+- Record which capture a measurement came from, with its date or Hesiod commit, so it can be redone when the reference changes.
+
 ## Icons and other assets
 
 Hesiod ships its own SVG icons. Do not take them from Hesiod's repository, even where they look generic.

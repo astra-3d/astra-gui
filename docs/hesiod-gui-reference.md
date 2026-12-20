@@ -196,3 +196,54 @@ Astra does not take icons from Hesiod. See the `astra-clean-room` skill.
 | Curve, gradient, point, XY, vector and array editors; colour picker | `astra-widgets` | M7 |
 | Embedded 3D viewport with a control rail | `astra-viewport` | M7 |
 | Showcase reproduces the full shell; side-by-side review against Hesiod | `apps/showcase` | M8 |
+
+## Visual parity
+
+The replica in `apps/showcase` must look the same as Hesiod. "The same" is measured, not judged by eye, with `tools/parity`:
+
+```sh
+cargo run -p showcase -- --screenshot astra.png --size 1918x1031 --scale 1
+cargo run -p parity -- hesiod.png astra.png --diff diff.png [--exclude X,Y,W,H]...
+```
+
+The tool reports the share of pixels whose largest channel difference is within a tolerance (default 2/255), the mean and maximum difference, the worst grid cells, and a heatmap.
+
+### Targets
+
+Strict pixel identity everywhere is not achievable, so the targets are set per kind of content:
+
+| Content | Target |
+|---|---|
+| Geometry and colour: panels, cards, rows, borders, fills, chips, node bodies | Within ±2/255 per channel, edges within 1 px |
+| Shadows and other soft effects | Within ±4/255 |
+| Text | Same font, size, weight, position and colour. Glyph antialiasing may differ, because Qt uses the platform rasteriser (FreeType, CoreText or DirectWrite). Compared with a looser tolerance in text regions |
+| Icons | Same shapes and positions from an equivalent permissively licensed icon set; compared like text |
+| Application content: the 3D terrain, heightmap thumbnails | Excluded from the comparison, and listed in the report as excluded. It is the application's job, not the framework's |
+
+### Reference captures
+
+Captures stay outside the repository: they show GPL-licensed software. What is needed is a set of captures from a pinned Hesiod commit, with a fixed window size (1918 × 1031), interface scale 1.0, a fixed project and selection, and the same states for each screen: idle, hover, a menu open, the node picker open. Until such a set exists, the two screenshots in Hesiod's README serve as provisional references. Both predate the current interface.
+
+### Measurements from the provisional reference
+
+From the README screenshot of 2026-04 (1918 × 1031, dark theme):
+
+| Item | Value |
+|---|---|
+| Menu row height | 30 |
+| Window and panel surface | `#2B2B2B` |
+| Viewer header strip | 20 high, about `#545454` → `#5B5B5B` vertical gradient |
+| Viewer background | about `#767676` at the top → `#707070` at the bottom, a vertical gradient |
+| Right-hand property panel | 363 wide, starting at x = 1555 |
+| Section cards | 1 px `#5B5B5B` outline, from x = 1566 to about 1903 |
+| Slider rows | 24 high, `#4B4B4B`, 1 px lighter edge `#535353`, accent fill `#5E81AC` for the value |
+| Row pitch | 29 px for slider rows; combo rows take 32 and button rows 30, each with 1 px of extra margin above |
+| Section spacing | first rows of the four sections at y = 110, 241, 372, 475 |
+| Node panel | from y = 812 to the status row at y ≈ 1005 |
+| Tool rail | `#111111`, about 42 × 131, with 32 px buttons every 38 px |
+
+### Progress
+
+| Date | Replica | Within ±2/255 (3D view excluded) | Main remaining differences |
+|---|---|---|---|
+| 2026-12-21 | M1 mock-up: rectangles, borders, shadows and clips only | 85.4% | Text, icons, node links and thumbnails, viewer gradient, slider value fractions |
