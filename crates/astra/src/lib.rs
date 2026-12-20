@@ -39,7 +39,7 @@
 
 pub mod app;
 
-pub use app::run;
+pub use app::{run, run_ui};
 pub use astra_core::*;
 
 #[cfg(feature = "canvas")]

@@ -1,16 +1,18 @@
-//! The application runner: one window, painted by a closure.
+//! The application runner: one window, showing a widget tree ([`run_ui`]) or whatever a
+//! closure paints ([`run`]).
 //!
-//! This is the M1 runner. It wires the platform, the GPU and the renderer together and
-//! calls the application's paint function whenever the window needs drawing. The widget
-//! tree replaces the paint closure in M3; the wiring stays.
+//! It wires the platform, the GPU and the renderer together, turns window input into
+//! [`InputEvent`]s in logical pixels, and draws only when something changed.
 
 use std::fmt;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use astra_core::{Color, Size};
+use astra_core::{Color, CursorIcon, Point, ScrollDelta, Size};
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, RenderError, Renderer, WindowSurface};
 use astra_style::UiScale;
+use astra_text::FontSystem;
+use astra_ui::{Element, InputEvent, Ui};
 
 pub use astra_platform::WindowOptions;
 
@@ -110,18 +112,152 @@ pub fn run<F>(options: AppOptions, paint: F) -> Result<RunReport, AppError>
 where
     F: FnMut(&mut DisplayList, Size),
 {
+    run_content(
+        options,
+        PaintFn {
+            paint,
+            list: DisplayList::new(),
+        },
+    )
+}
+
+/// Opens a window showing the widget tree `root` builds, and runs until the window is
+/// closed.
+///
+/// `fonts` runs on a worker thread while the window and the GPU start, since scanning
+/// the system's fonts can take a large part of start-up. `root` runs on the main thread
+/// once the fonts are ready; the [`Ui`] it builds lays its text out with them.
+///
+/// Must be called from the main thread.
+///
+/// # Errors
+///
+/// Fails if the window or the GPU cannot be set up, or the GPU fails while running.
+pub fn run_ui<Fonts, Root>(
+    options: AppOptions,
+    fonts: Fonts,
+    root: Root,
+) -> Result<RunReport, AppError>
+where
+    Fonts: FnOnce() -> FontSystem + Send + 'static,
+    Root: FnOnce() -> Element + 'static,
+{
+    let loading = std::thread::spawn(fonts);
+    run_content(
+        options,
+        UiContent::Starting {
+            loading: Some(loading),
+            root: Some(Box::new(root)),
+        },
+    )
+}
+
+fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport, AppError> {
     let mut runner = Runner {
         options,
-        paint,
+        content,
         state: None,
-        list: DisplayList::new(),
         report: RunReport::default(),
         error: None,
+        scale: 1.0,
+        started: Instant::now(),
     };
     astra_platform::run(&mut runner)?;
     match runner.error {
         Some(e) => Err(e),
         None => Ok(runner.report),
+    }
+}
+
+/// What a window shows.
+trait Content {
+    /// Produces the frame's drawing for a window of `size` logical pixels.
+    fn frame(&mut self, size: Size, elapsed: Duration) -> &DisplayList;
+    /// Handles input; returns whether a frame is needed.
+    fn input(&mut self, input: InputEvent) -> bool;
+    /// Whether another frame is needed right after this one.
+    fn animating(&self) -> bool;
+    /// The cursor to show.
+    fn cursor(&self) -> CursorIcon;
+}
+
+struct PaintFn<F> {
+    paint: F,
+    list: DisplayList,
+}
+
+impl<F: FnMut(&mut DisplayList, Size)> Content for PaintFn<F> {
+    fn frame(&mut self, size: Size, _elapsed: Duration) -> &DisplayList {
+        self.list.clear();
+        (self.paint)(&mut self.list, size);
+        &self.list
+    }
+
+    fn input(&mut self, _input: InputEvent) -> bool {
+        false
+    }
+
+    fn animating(&self) -> bool {
+        false
+    }
+
+    fn cursor(&self) -> CursorIcon {
+        CursorIcon::Default
+    }
+}
+
+type RootFn = Box<dyn FnOnce() -> Element>;
+
+enum UiContent {
+    Starting {
+        loading: Option<std::thread::JoinHandle<FontSystem>>,
+        root: Option<RootFn>,
+    },
+    Running(Box<Ui>),
+}
+
+impl UiContent {
+    fn ui(&mut self) -> &mut Ui {
+        if let UiContent::Starting { loading, root } = self {
+            let fonts = loading
+                .take()
+                .and_then(|l| l.join().ok())
+                .unwrap_or_else(FontSystem::new);
+            let root = root.take().expect("root is built once");
+            *self = UiContent::Running(Box::new(Ui::new(fonts, root())));
+        }
+        match self {
+            UiContent::Running(ui) => ui,
+            UiContent::Starting { .. } => unreachable!("started above"),
+        }
+    }
+}
+
+impl Content for UiContent {
+    fn frame(&mut self, size: Size, elapsed: Duration) -> &DisplayList {
+        let ui = self.ui();
+        ui.set_size(size);
+        ui.frame(elapsed).0
+    }
+
+    fn input(&mut self, input: InputEvent) -> bool {
+        let ui = self.ui();
+        ui.handle_input(input);
+        ui.needs_frame()
+    }
+
+    fn animating(&self) -> bool {
+        match self {
+            UiContent::Running(ui) => ui.is_animating(),
+            UiContent::Starting { .. } => false,
+        }
+    }
+
+    fn cursor(&self) -> CursorIcon {
+        match self {
+            UiContent::Running(ui) => ui.cursor(),
+            UiContent::Starting { .. } => CursorIcon::Default,
+        }
     }
 }
 
@@ -132,16 +268,18 @@ struct State {
     renderer: Renderer,
 }
 
-struct Runner<F> {
+struct Runner<C> {
     options: AppOptions,
-    paint: F,
+    content: C,
     state: Option<State>,
-    list: DisplayList,
     report: RunReport,
     error: Option<AppError>,
+    /// Physical pixels per logical pixel, including the user's UI scale.
+    scale: f32,
+    started: Instant,
 }
 
-impl<F: FnMut(&mut DisplayList, Size)> Runner<F> {
+impl<C: Content> Runner<C> {
     fn fail(&mut self, platform: &Platform<'_>, error: AppError) {
         self.error.get_or_insert(error);
         platform.exit();
@@ -154,6 +292,7 @@ impl<F: FnMut(&mut DisplayList, Size)> Runner<F> {
         let mut renderer = Renderer::new(&gpu, surface.format());
         renderer.set_text_hinting(self.options.text_hinting);
         self.report.adapter = gpu.adapter_summary();
+        self.scale = self.options.ui_scale.effective(window.scale_factor());
         window.request_redraw();
         if let Some(delay) = self.options.exit_after {
             // A sleeping thread, not a loop timer, so the measurement does not itself wake
@@ -192,9 +331,9 @@ impl<F: FnMut(&mut DisplayList, Size)> Runner<F> {
         };
 
         let scale = self.options.ui_scale.effective(state.window.scale_factor());
+        self.scale = scale;
         let logical = Size::new(frame.width as f32 / scale, frame.height as f32 / scale);
-        self.list.clear();
-        (self.paint)(&mut self.list, logical);
+        let list = self.content.frame(logical, self.started.elapsed());
 
         let mut encoder = state.gpu.device.create_command_encoder(
             &astra_render::wgpu::CommandEncoderDescriptor {
@@ -205,7 +344,7 @@ impl<F: FnMut(&mut DisplayList, Size)> Runner<F> {
             &state.gpu,
             &mut encoder,
             frame.target(),
-            &self.list,
+            list,
             scale,
             self.options.background,
         );
@@ -213,11 +352,28 @@ impl<F: FnMut(&mut DisplayList, Size)> Runner<F> {
         state.window.pre_present_notify();
         frame.present(&state.gpu);
         self.report.frames += 1;
+        if self.content.animating() {
+            state.window.request_redraw();
+        }
         Ok(())
+    }
+
+    fn input(&mut self, input: InputEvent) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        let cursor = self.content.cursor();
+        if self.content.input(input) {
+            state.window.request_redraw();
+        }
+        let new_cursor = self.content.cursor();
+        if new_cursor != cursor {
+            state.window.set_cursor(new_cursor);
+        }
     }
 }
 
-impl<F: FnMut(&mut DisplayList, Size)> Application for Runner<F> {
+impl<C: Content> Application for Runner<C> {
     fn started(&mut self, platform: &Platform<'_>) {
         if let Err(e) = self.open(platform) {
             self.fail(platform, e);
@@ -251,6 +407,40 @@ impl<F: FnMut(&mut DisplayList, Size)> Application for Runner<F> {
                 }
             }
             WindowEvent::CloseRequested => platform.exit(),
+            WindowEvent::PointerMoved(p) => {
+                let scale = self.scale;
+                self.input(InputEvent::PointerMove(Point::new(
+                    p.x / scale,
+                    p.y / scale,
+                )));
+            }
+            WindowEvent::PointerLeft => self.input(InputEvent::PointerLeave),
+            WindowEvent::PointerButton { button, pressed } => {
+                self.input(InputEvent::PointerButton { button, pressed });
+            }
+            WindowEvent::Scroll(delta) => {
+                let delta = match delta {
+                    ScrollDelta::Pixels { x, y } => ScrollDelta::Pixels {
+                        x: x / self.scale,
+                        y: y / self.scale,
+                    },
+                    lines => lines,
+                };
+                self.input(InputEvent::Scroll(delta));
+            }
+            WindowEvent::Key {
+                key,
+                pressed,
+                repeat,
+                text,
+            } => self.input(InputEvent::Key {
+                key,
+                pressed,
+                repeat,
+                text,
+            }),
+            WindowEvent::Modifiers(m) => self.input(InputEvent::Modifiers(m)),
+            WindowEvent::Focused(false) => self.input(InputEvent::WindowFocusLost),
             _ => {}
         }
     }
