@@ -65,7 +65,7 @@ everything ◄─ astra ◄─ apps/showcase
 
 ## Clean-room policy
 
-Astra is licensed `MIT OR Apache-2.0`. Hesiod and QTerrainRenderer are GPL-3.0; GNodeGUI, Meta and HighMap are LGPL-2.1. Astra therefore treats them as a reference for behaviour and appearance only.
+Astra is licensed `MIT OR Apache-2.0`. Hesiod and QTerrainRenderer are GPL-3.0; GNodeGUI, Meta and HighMap are LGPL-2.1; GNode is LGPL-3.0. Astra therefore treats them as a reference for behaviour and appearance only.
 
 - No source code, stylesheet text, shader, or asset from those projects is copied or translated into this repository.
 - Reference notes describe what the interface does, in our own words. Colour values and measurements are recorded as data.

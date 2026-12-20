@@ -9,7 +9,7 @@ Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
-cargo test --workspace
+cargo test --workspace --all-features
 cargo run -p showcase
 ```
 
