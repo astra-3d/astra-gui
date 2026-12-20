@@ -2,15 +2,23 @@
 //!
 //! # Owns
 //!
-//! - Geometry in logical units: points, sizes, rects, insets, corner radii, affine transforms.
+//! - Geometry in logical units: points, sizes, rects, insets, corner radii.
 //! - Colour: storage, conversion, and the mixing operations the theme derives tones with.
-//! - Stable identifiers for widgets, windows and resources.
-//! - Scalar helpers and easing curves.
+//! - Scalar helpers.
+//!
+//! Still to come: stable identifiers, affine transforms and easing curves, each added in
+//! the milestone that first needs it.
 //!
 //! # Does not own
 //!
 //! Anything that needs a window, a GPU, a font, or mutable global state. This crate has no
 //! dependencies and must stay that way: every other crate depends on it.
+
+mod color;
+mod geometry;
+
+pub use color::Color;
+pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
 
 /// Linearly interpolates from `a` to `b`.
 ///

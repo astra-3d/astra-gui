@@ -7,9 +7,15 @@
 //! - Metrics (spacing, radii, stroke widths) and typography roles.
 //! - One plain style struct per widget, resolved from the theme and the widget's
 //!   interaction state by ordinary Rust functions.
-//! - The user interface scale factor.
+//! - The user interface scale: [`UiScale`].
+//!
+//! Only the interface scale exists so far. The theme and widget styles arrive in M4.
 //!
 //! # Does not own
 //!
 //! Widget behaviour or painting. A style struct says what a widget looks like, not how
 //! it is drawn. Widgets must not hard-code a colour or a metric; they read them from here.
+
+mod scale;
+
+pub use scale::{Sanitized, UiScale};
