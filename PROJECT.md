@@ -1,0 +1,108 @@
+# Astra
+
+Astra is a GUI library for Rust: performance-first, customizable down to every visual value, and native on Windows, macOS and Linux. Applications describe their interface and its styling in ordinary typed Rust. There is no CSS, no markup language and no embedded browser.
+
+**Status:** M0, scaffold. The crate layers exist and compile. Nothing renders yet.
+
+## What Astra has to be able to build
+
+The yardstick is the interface of [Hesiod](https://github.com/ottolink-dev/Hesiod), a C++/Qt6 application for node-based procedural terrain generation. It is a demanding, modern desktop UI: a custom title bar, docked panel cards, a searchable node palette, a pan/zoom node graph with animated links and soft shadows, dense inspector panels with sliders, curves and gradients, and an embedded 3D viewport, all themeable from seven colours.
+
+Astra is done with its first major version when the showcase app in `apps/showcase` reproduces that interface in pure Rust, and does so faster than the original. The full inventory and the parity checklist are in [docs/hesiod-gui-reference.md](docs/hesiod-gui-reference.md).
+
+Astra is a general-purpose library. Hesiod sets the bar for capability; it does not limit what Astra is for.
+
+## Non-goals
+
+- CSS, selectors, stylesheets or any string-based styling language.
+- A markup or templating language for views.
+- Web views. Rich content is drawn natively or opened in the system browser.
+- Bindings to Qt, GTK or another toolkit. Astra draws every pixel itself.
+- Mobile and web targets, for now. Nothing in the design should rule them out later.
+- A terrain engine, 3D engine or graph evaluation engine. Astra hosts those; it does not provide them.
+
+## Principles
+
+1. **Idle means idle.** The event loop sleeps until input, a signal change or an animation needs a frame. A window that nobody touches draws nothing.
+2. **Pay only for what changed.** Signals mark exactly the widgets that depend on them. Layout and paint run on dirty subtrees; everything else reuses its recorded display list.
+3. **The GPU draws in batches.** Rounded rectangles, borders, shadows and glyphs are instanced primitives. Draw calls scale with layers and primitive kinds, not with widget count.
+4. **Styling is data, in Rust.** A theme is a small set of anchor colours. Tones, metrics and per-widget styles are derived from it by plain functions, and any of them can be overridden. Widgets never hard-code a colour or a size.
+5. **Logical units everywhere.** Code works in logical pixels. One effective scale, monitor scale multiplied by the user's interface scale, is applied at the renderer. Widget metrics are never mutated to scale the UI.
+6. **Motion is part of the model.** Hover, press, open, close and selection changes animate by default, driven by one animation clock that stops when nothing moves.
+7. **The application owns its data.** Complex widgets such as the node graph emit edit requests instead of mutating application state, so undo, validation and persistence stay in the application.
+8. **Accessible and international by construction.** Every widget carries a semantic role from the first version of the tree, and text input is designed around IME composition, even where the platform bridges land later.
+9. **Layers stay honest.** Each crate has one job and may depend only on the layers below it. A test enforces this.
+
+## Architecture in brief
+
+Thirteen crates in a strict dependency order. Details, the frame pipeline and the performance budgets are in [docs/architecture.md](docs/architecture.md).
+
+| Crate | Job |
+|---|---|
+| `astra-core` | Geometry, colour and mixing, ids, logical units, easing. No dependencies. |
+| `astra-reactive` | Signals, memos, effects, scopes. |
+| `astra-style` | Theme anchors, derived palette, metrics, typography, per-widget style structs, interface scale. |
+| `astra-layout` | Flex, grid, stack and split layout solver. |
+| `astra-text` | Shaping, paragraph layout, glyph cache, editing model. |
+| `astra-render` | Display list and the batched GPU backend. |
+| `astra-platform` | Windows, event loop, input, DPI, clipboard, window chrome. |
+| `astra-ui` | Widget tree, frame pipeline, event routing, focus, layers, animation, damage tracking. |
+| `astra-widgets` | Controls, containers, application chrome, inspector editors. |
+| `astra-canvas` | Infinite pan/zoom scene with culling and level of detail. |
+| `astra-nodegraph` | Node graph editor on top of the canvas. |
+| `astra-viewport` | Application-driven GPU rendering embedded in the UI. |
+| `astra` | Facade: re-exports behind features, application runner. |
+
+```
+core ◄─ reactive, style, layout, text, platform
+core, text ◄─ render
+core, reactive, style, layout, text, render ◄─ ui ◄─ widgets ◄─ canvas ◄─ nodegraph
+                                               ui ◄─ viewport
+everything ◄─ astra ◄─ apps/showcase
+```
+
+`astra-ui` does not depend on `astra-platform`. The UI can therefore be driven by synthetic events in tests, with no window and no GPU.
+
+## Clean-room policy
+
+Astra is licensed `MIT OR Apache-2.0`. Hesiod and QTerrainRenderer are GPL-3.0; GNodeGUI, Meta and HighMap are LGPL-2.1. Astra therefore treats them as a reference for behaviour and appearance only.
+
+- No source code, stylesheet text, shader, or asset from those projects is copied or translated into this repository.
+- Reference notes describe what the interface does, in our own words. Colour values and measurements are recorded as data.
+- Icons are taken from an upstream set under a permissive licence, never from Hesiod's tree.
+
+The working rules are in the `astra-clean-room` skill. This policy is an engineering practice, not legal advice; get a licence review before the first public release.
+
+## Roadmap
+
+| Milestone | Outcome |
+|---|---|
+| **M0 Scaffold** | Workspace, layering test, docs, skills, CI definition. *Done.* |
+| **M1 Window and renderer core** | A window on all three platforms. Display list, instanced rounded rectangles, borders, layered soft shadows, clipping. Per-monitor DPI and interface scale. Headless snapshot tests and the first benchmarks. |
+| **M2 Text** | Text stack chosen by a spike. Shaping, paragraph layout, glyph atlas, crisp text at fractional scales. |
+| **M3 UI core** | Signals, widget tree, layout, damage tracking, event routing, focus, layers, animation driver, semantic roles. Tests driven by synthetic events. |
+| **M4 Base widgets and theme** | Theme anchors and derivation, dark and light presets, user themes. Label, button, toggle, checkbox, slider, text field, combo, scroll area, tooltip. Widget gallery in the showcase. |
+| **M5 Application shell** | Custom title bar with native drag and snap, menu bar and menus, splitters, panel cards, tabs, tool rail, status bar, toasts, dialogs. |
+| **M6 Canvas and node graph** | Pan/zoom scene, spatial index, culling, level of detail. Nodes, ports, links, groups, comments, node picker, edit requests. |
+| **M7 Inspector and viewport** | Parameter sliders, linked sliders, sections, curve, gradient, point and colour editors. Embedded GPU viewport on the shared device. |
+| **M8 Parity and release** | Showcase matches the Hesiod reference. Accessibility bridge, IME, benchmarks against budgets, API docs, first published release. |
+
+Each milestone ends with the showcase demonstrating what it added and with its budgets measured.
+
+## Decision log
+
+| Date | Decision | Reason |
+|---|---|---|
+| 2026-12-20 | Licence is `MIT OR Apache-2.0`; clean-room with respect to Hesiod. | Usable in any application; the Rust ecosystem default. |
+| 2026-12-20 | `winit` for windowing, `wgpu` for GPU, and an Astra-owned 2D renderer. | Full control of performance and appearance; the 3D viewport shares the device. |
+| 2026-12-20 | Retained widget tree with fine-grained reactive signals. | Redraws only what changed; suits animation, docking and undo; styling stays typed. |
+| 2026-12-20 | M0 has no external dependencies. | Versions are pinned in the milestone that first uses them, so none is stale on arrival. |
+| 2026-12-20 | Layering is enforced by a test, not by pre-declared dependencies. | Cargo warns on unused dependencies, so stub crates declare nothing until they use it. |
+
+## Open items
+
+- **Crate name.** Whether `astra` and the `astra-*` names are free on crates.io has not been checked. `publish = false` is set workspace-wide until it is.
+- **Text stack.** Candidates are compared by a spike at the start of M2.
+- **MSRV.** `rust-version` is 1.85, the floor for edition 2024. It is not tested in CI, and the policy for raising it is undecided.
+- **Custom title bar on Linux and macOS.** Hesiod keeps the native caption there. What Astra offers per platform is decided by a spike in M5.
+- **CI.** The workflow is written but has never run; the repository has no remote yet.
