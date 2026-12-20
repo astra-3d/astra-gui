@@ -201,6 +201,15 @@ version = "0.0.0"
 [[package]]
 name = "astra-widgets"
 version = "0.0.0"
+dependencies = [
+ "astra-core",
+ "astra-layout",
+ "astra-reactive",
+ "astra-render",
+ "astra-style",
+ "astra-text",
+ "astra-ui",
+]
 
 [[package]]
 name = "atomic-waker"

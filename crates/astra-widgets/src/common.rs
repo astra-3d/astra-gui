@@ -1,0 +1,140 @@
+//! Pieces shared by the widgets: properties that may be constant or reactive, a cache
+//! for laid-out text, and frame painting.
+
+use std::sync::Arc;
+
+use astra_core::{Point, Rect, TextStyle};
+use astra_reactive::Signal;
+use astra_render::{Border, DisplayList};
+use astra_style::{FrameStyle, Interaction};
+use astra_text::{FontSystem, LayoutOptions, TextLayout};
+use astra_ui::PaintCx;
+
+/// A widget property: either fixed when the widget is built, or a signal the widget
+/// follows. Reading it inside a widget's measure or paint subscribes the widget, so a
+/// signal property updates the widget when it changes.
+#[derive(Debug)]
+pub enum Prop<T: 'static> {
+    /// A fixed value.
+    Fixed(T),
+    /// A value that follows a signal.
+    Signal(Signal<T>),
+}
+
+impl<T: Clone + 'static> Prop<T> {
+    /// The current value, subscribing the calling widget phase if it is a signal.
+    #[must_use]
+    pub fn get(&self) -> T {
+        match self {
+            Prop::Fixed(v) => v.clone(),
+            Prop::Signal(s) => s.get(),
+        }
+    }
+
+    /// The current value without subscribing.
+    #[must_use]
+    pub fn get_untracked(&self) -> T {
+        match self {
+            Prop::Fixed(v) => v.clone(),
+            Prop::Signal(s) => s.get_untracked(),
+        }
+    }
+}
+
+impl<T: Clone + 'static> Clone for Prop<T> {
+    fn clone(&self) -> Self {
+        match self {
+            Prop::Fixed(v) => Prop::Fixed(v.clone()),
+            Prop::Signal(s) => Prop::Signal(*s),
+        }
+    }
+}
+
+impl<T: 'static> From<Signal<T>> for Prop<T> {
+    fn from(signal: Signal<T>) -> Self {
+        Prop::Signal(signal)
+    }
+}
+
+impl From<&str> for Prop<String> {
+    fn from(text: &str) -> Self {
+        Prop::Fixed(text.to_owned())
+    }
+}
+
+impl From<String> for Prop<String> {
+    fn from(text: String) -> Self {
+        Prop::Fixed(text)
+    }
+}
+
+impl From<bool> for Prop<bool> {
+    fn from(value: bool) -> Self {
+        Prop::Fixed(value)
+    }
+}
+
+/// Laid-out text, kept until the text or its style changes.
+#[derive(Debug, Default)]
+pub struct TextCache {
+    entry: Option<(String, TextStyle, Arc<TextLayout>)>,
+}
+
+impl TextCache {
+    /// The layout of `text` in `style`, laid out again only if either changed.
+    pub fn get(
+        &mut self,
+        fonts: &mut FontSystem,
+        text: &str,
+        style: &TextStyle,
+    ) -> Arc<TextLayout> {
+        if let Some((t, s, layout)) = &self.entry
+            && t == text
+            && s == style
+        {
+            return Arc::clone(layout);
+        }
+        let layout = Arc::new(fonts.layout(text, style, LayoutOptions::default()));
+        self.entry = Some((text.to_owned(), style.clone(), Arc::clone(&layout)));
+        layout
+    }
+
+    /// The last layout, if any.
+    #[must_use]
+    pub fn last(&self) -> Option<&Arc<TextLayout>> {
+        self.entry.as_ref().map(|(_, _, l)| l)
+    }
+}
+
+/// The interaction state of the widget being painted.
+pub(crate) fn interaction(cx: &PaintCx<'_>, disabled: bool, selected: bool) -> Interaction {
+    Interaction {
+        hovered: !disabled && cx.is_hovered(),
+        pressed: !disabled && cx.is_pressed(),
+        focused: !disabled && cx.has_focus(),
+        disabled,
+        selected,
+    }
+}
+
+/// Paints a control frame and its focus ring.
+pub(crate) fn paint_frame(list: &mut DisplayList, rect: Rect, frame: &FrameStyle) {
+    let border = (frame.border_width > 0.0).then(|| Border::new(frame.border_width, frame.border));
+    list.rounded_rect(rect, frame.radius, frame.background, border);
+    if frame.focus_ring.a > 0.0 {
+        let w = frame.focus_ring_width;
+        list.stroke_rounded_rect(
+            rect.inflate(w, w),
+            frame.radius + w,
+            Border::new(w, frame.focus_ring),
+        );
+    }
+}
+
+/// The top-left origin that centres `layout` vertically in `rect`, `x` from its left.
+/// The offset is rounded down, which puts 12 px text on the reference's baseline in its
+/// 25 px rows.
+pub(crate) fn text_origin(rect: Rect, layout: &TextLayout, x: f32) -> Point {
+    let top = ((rect.height() - layout.size().height) / 2.0).floor();
+    Point::new(x, rect.min.y + top)
+}

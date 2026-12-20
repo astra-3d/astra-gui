@@ -11,3 +11,18 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+astra-core.workspace = true
+astra-layout.workspace = true
+astra-reactive.workspace = true
+astra-render.workspace = true
+astra-style.workspace = true
+astra-text.workspace = true
+astra-ui.workspace = true
+
+[dev-dependencies]
+astra-core.workspace = true
+astra-reactive.workspace = true
+astra-render.workspace = true
+astra-style.workspace = true
+astra-text.workspace = true
+astra-ui.workspace = true
