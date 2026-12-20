@@ -89,10 +89,11 @@ fn workspace_dependencies(manifest: &str) -> Vec<String> {
             let header = line.trim_matches(['[', ']']);
             in_dependency_table = header.ends_with("dependencies");
             // `[dependencies.astra-core]` names the dependency in the header itself.
-            if let Some((table, name)) = header.rsplit_once('.') {
-                if table.ends_with("dependencies") && name.starts_with("astra") {
-                    found.push(name.to_owned());
-                }
+            if let Some((table, name)) = header.rsplit_once('.')
+                && table.ends_with("dependencies")
+                && name.starts_with("astra")
+            {
+                found.push(name.to_owned());
             }
             continue;
         }

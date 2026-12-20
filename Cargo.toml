@@ -5,8 +5,8 @@ members = ["crates/*", "apps/*", "tools/*"]
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-# Set by the highest MSRV among direct dependencies (wgpu 31). See the MSRV policy in PROJECT.md.
-rust-version = "1.87"
+# Set by the highest MSRV among direct dependencies (parley 0.14). See the MSRV policy in PROJECT.md.
+rust-version = "1.96"
 license = "MIT OR Apache-2.0"
 # Nothing is published until the crates.io name question in PROJECT.md is settled.
 publish = false

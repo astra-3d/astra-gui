@@ -11,3 +11,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+astra-core.workspace = true
+parley = "0.14.0"
+swash = "0.2.11"

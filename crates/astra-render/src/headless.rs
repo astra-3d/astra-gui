@@ -147,7 +147,7 @@ impl Renderer {
         readback.unmap();
 
         if swap_red_blue {
-            for px in pixels.chunks_exact_mut(4) {
+            for px in pixels.as_chunks_mut::<4>().0 {
                 px.swap(0, 2);
             }
         }
