@@ -1,6 +1,9 @@
 //! The display list: what to draw, in logical pixels, independent of any GPU API.
 
-use astra_core::{Color, CornerRadii, Rect, Vec2};
+use std::sync::Arc;
+
+use astra_core::{Color, CornerRadii, Point, Rect, Vec2};
+use astra_text::TextLayout;
 
 /// A border drawn along the inside edge of a shape, so it never makes the shape larger.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -38,7 +41,7 @@ pub struct BoxShadow {
 }
 
 /// One drawing command. Commands paint in order: later commands cover earlier ones.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub enum Command {
     /// A rounded rectangle with a fill and an optional inside border.
     RoundedRect {
@@ -70,6 +73,71 @@ pub enum Command {
     },
     /// Ends the most recent [`Command::PushClip`].
     PopClip,
+    /// A laid-out paragraph in one colour.
+    Text {
+        /// Where the layout's top-left corner goes.
+        origin: Point,
+        /// The paragraph. Shared, so recording it again each frame costs a reference count.
+        layout: Arc<TextLayout>,
+        /// Text colour.
+        color: Color,
+    },
+}
+
+impl PartialEq for Command {
+    /// Text commands are equal when they share the same layout object.
+    fn eq(&self, other: &Self) -> bool {
+        use Command::*;
+        match (self, other) {
+            (
+                RoundedRect {
+                    rect,
+                    radii,
+                    fill,
+                    border,
+                },
+                RoundedRect {
+                    rect: r2,
+                    radii: ra2,
+                    fill: f2,
+                    border: b2,
+                },
+            ) => rect == r2 && radii == ra2 && fill == f2 && border == b2,
+            (
+                Shadow {
+                    rect,
+                    radii,
+                    shadow,
+                },
+                Shadow {
+                    rect: r2,
+                    radii: ra2,
+                    shadow: s2,
+                },
+            ) => rect == r2 && radii == ra2 && shadow == s2,
+            (
+                PushClip { rect, radii },
+                PushClip {
+                    rect: r2,
+                    radii: ra2,
+                },
+            ) => rect == r2 && radii == ra2,
+            (PopClip, PopClip) => true,
+            (
+                Text {
+                    origin,
+                    layout,
+                    color,
+                },
+                Text {
+                    origin: o2,
+                    layout: l2,
+                    color: c2,
+                },
+            ) => origin == o2 && Arc::ptr_eq(layout, l2) && color == c2,
+            _ => false,
+        }
+    }
 }
 
 /// An ordered list of drawing commands in logical pixels.
@@ -184,6 +252,15 @@ impl DisplayList {
         self.commands.push(Command::PushClip {
             rect,
             radii: radii.into(),
+        });
+    }
+
+    /// Draws `layout` with its top-left corner at `origin`, in `color`.
+    pub fn text(&mut self, origin: Point, layout: &Arc<TextLayout>, color: Color) {
+        self.commands.push(Command::Text {
+            origin,
+            layout: Arc::clone(layout),
+            color,
         });
     }
 

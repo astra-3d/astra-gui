@@ -7,14 +7,18 @@
 #![allow(unsafe_code)]
 
 use astra_core::{CornerRadii, Rect, Size};
+use astra_text::{GlyphKey, SUBPIXEL_STEPS};
 use bytemuck::{Pod, Zeroable};
 
 use crate::display_list::{Command, DisplayList};
+use crate::glyph_cache::{GlyphCache, Lookup};
 
 /// Instance kind: a filled rounded rectangle with an optional border.
 pub(crate) const KIND_RECT: f32 = 0.0;
 /// Instance kind: the soft shadow of a rounded rectangle.
 pub(crate) const KIND_SHADOW: f32 = 1.0;
+/// Instance kind: a glyph, its coverage read from the atlas.
+pub(crate) const KIND_GLYPH: f32 = 2.0;
 
 /// How far beyond the Gaussian's standard deviation a shadow is drawn. Past three standard
 /// deviations the shadow is below 0.2% of its peak opacity, invisible in 8-bit output.
@@ -28,11 +32,12 @@ pub(crate) struct Instance {
     /// The quad to rasterise, `[x0, y0, x1, y1]`: the shape plus room for antialiasing or
     /// blur, already intersected with the clip.
     pub bounds: [f32; 4],
-    /// The shape, `[x0, y0, x1, y1]`.
+    /// The shape, `[x0, y0, x1, y1]`. For a glyph, `[dx, dy, 0, 0]`: the offset from a
+    /// target pixel to its atlas texel.
     pub shape: [f32; 4],
     /// Corner radii `[top_left, top_right, bottom_right, bottom_left]`.
     pub radii: [f32; 4],
-    /// Fill colour, premultiplied.
+    /// Fill colour, premultiplied. The text colour for a glyph.
     pub fill: [f32; 4],
     /// Border colour, premultiplied.
     pub border_color: [f32; 4],
@@ -54,10 +59,12 @@ struct Clip {
 /// Counters describing one prepared frame.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct PrepareStats {
-    /// Shapes sent to the GPU.
+    /// Shapes and glyphs sent to the GPU.
     pub instances: usize,
+    /// Of `instances`, how many are glyphs.
+    pub glyphs: usize,
     /// Shapes skipped because they were empty, fully transparent, or entirely outside the
-    /// target or the clip.
+    /// target or the clip. Text counts once per paragraph skipped whole.
     pub culled: usize,
 }
 
@@ -67,18 +74,23 @@ pub struct PrepareStats {
 pub(crate) struct Prepared {
     pub instances: Vec<Instance>,
     clips: Vec<Clip>,
+    /// Set when a glyph did not fit in the atlas at its maximum size and was left out.
+    pub atlas_full: bool,
 }
 
 /// Converts `list` into instances for a target of `target` physical pixels at `scale`
-/// physical pixels per logical pixel.
+/// physical pixels per logical pixel. Glyphs not yet in `glyphs` are rasterised and
+/// recorded as uploads.
 pub(crate) fn prepare(
     list: &DisplayList,
     scale: f32,
     target: Size,
+    glyphs: &mut GlyphCache,
     out: &mut Prepared,
 ) -> PrepareStats {
     out.instances.clear();
     out.clips.clear();
+    out.atlas_full = false;
     let mut stats = PrepareStats::default();
     let viewport = Clip {
         rect: Rect::from_xywh(0.0, 0.0, target.width, target.height),
@@ -88,6 +100,61 @@ pub(crate) fn prepare(
     for command in list.commands() {
         let clip = out.clips.last().copied().unwrap_or(viewport);
         match *command {
+            Command::Text {
+                origin,
+                ref layout,
+                color,
+            } => {
+                // Glyphs may overhang the layout box (side bearings, italics), so cull the
+                // paragraph with a margin of one line height.
+                let margin = layout.size().height;
+                let area = Rect::from_origin_size(origin, layout.size())
+                    .inflate(margin, margin)
+                    .scale(scale);
+                if color.a <= 0.0 || !area.overlaps(clip.rect) {
+                    stats.culled += 1;
+                    continue;
+                }
+                let fill = color.premultiplied();
+                let steps = f32::from(SUBPIXEL_STEPS);
+                for run in layout.glyph_runs() {
+                    let ppem = run.font_size() * scale;
+                    for g in run.glyphs() {
+                        // Baselines snap to whole pixels; x keeps a subpixel step.
+                        let x = ((origin.x + g.x) * scale * steps).round() / steps;
+                        let y = ((origin.y + g.y) * scale).round();
+                        let ix = x.floor();
+                        let step = ((x - ix) * steps) as u8;
+                        let key = GlyphKey::new(&run, g.id, ppem, step);
+                        let glyph = match glyphs.get(&run, key) {
+                            Lookup::Ready(glyph) => glyph,
+                            Lookup::Empty => continue,
+                            Lookup::Full => {
+                                out.atlas_full = true;
+                                continue;
+                            }
+                        };
+                        let x0 = ix + glyph.left as f32;
+                        let y0 = y - glyph.top as f32;
+                        let quad = Rect::from_xywh(x0, y0, glyph.width as f32, glyph.height as f32);
+                        let bounds = quad.intersect(clip.rect);
+                        if bounds.is_empty() {
+                            continue;
+                        }
+                        out.instances.push(Instance {
+                            bounds: rect_array(bounds),
+                            shape: [glyph.x as f32 - x0, glyph.y as f32 - y0, 0.0, 0.0],
+                            radii: [0.0; 4],
+                            fill,
+                            border_color: [0.0; 4],
+                            params: [0.0, 0.0, KIND_GLYPH, 0.0],
+                            clip: rect_array(clip.rect),
+                            clip_radii: clip.radii.to_array(),
+                        });
+                        stats.glyphs += 1;
+                    }
+                }
+            }
             Command::PushClip { rect, radii } => {
                 let rect = snap(rect.scale(scale));
                 out.clips
@@ -217,7 +284,8 @@ mod tests {
 
     fn run(list: &DisplayList, scale: f32) -> (Vec<Instance>, PrepareStats) {
         let mut out = Prepared::default();
-        let stats = prepare(list, scale, TARGET, &mut out);
+        let mut glyphs = GlyphCache::new(4096);
+        let stats = prepare(list, scale, TARGET, &mut glyphs, &mut out);
         (out.instances, stats)
     }
 
@@ -263,6 +331,7 @@ mod tests {
             stats,
             PrepareStats {
                 instances: 1,
+                glyphs: 0,
                 culled: 3
             }
         );
@@ -335,6 +404,57 @@ mod tests {
         assert_eq!(i.fill, [0.0, 0.0, 0.0, 0.5]);
     }
 
+    fn noto_label(text: &str, size: f32) -> std::sync::Arc<astra_text::TextLayout> {
+        let mut fonts = astra_text::FontSystem::without_system_fonts();
+        let path = concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/NotoSans-Regular.ttf"
+        );
+        fonts.register_font(std::fs::read(path).expect("bundled font"));
+        let style = astra_core::TextStyle::new(astra_core::FontFamily::named("Noto Sans"), size);
+        std::sync::Arc::new(fonts.layout(text, &style, astra_text::LayoutOptions::default()))
+    }
+
+    #[test]
+    fn glyph_quads_sit_on_whole_pixels_and_spaces_are_skipped() {
+        let layout = noto_label("a b", 13.0);
+        let mut list = DisplayList::new();
+        // A fractional origin: baselines still land on whole pixels.
+        list.text(astra_core::Point::new(10.3, 20.6), &layout, Color::WHITE);
+        let mut out = Prepared::default();
+        let mut glyphs = GlyphCache::new(4096);
+        let stats = prepare(&list, 1.25, TARGET, &mut glyphs, &mut out);
+        assert_eq!(stats.glyphs, 2, "the space has no image");
+        assert_eq!(glyphs.uploads.len(), 2);
+        for i in &out.instances {
+            assert_eq!(i.params[2], KIND_GLYPH);
+            for v in i.bounds.iter().chain(&i.shape[..2]) {
+                assert_eq!(v.fract(), 0.0, "{:?}", i.bounds);
+            }
+        }
+        // Preparing again uses the cache.
+        glyphs.uploads.clear();
+        prepare(&list, 1.25, TARGET, &mut glyphs, &mut out);
+        assert!(glyphs.uploads.is_empty());
+    }
+
+    #[test]
+    fn transparent_and_offscreen_text_is_culled_whole() {
+        let layout = noto_label("Hidden", 13.0);
+        let mut list = DisplayList::new();
+        list.text(
+            astra_core::Point::new(5.0, 5.0),
+            &layout,
+            Color::TRANSPARENT,
+        );
+        list.text(astra_core::Point::new(900.0, 5.0), &layout, Color::WHITE);
+        let mut out = Prepared::default();
+        let mut glyphs = GlyphCache::new(4096);
+        let stats = prepare(&list, 1.0, TARGET, &mut glyphs, &mut out);
+        assert_eq!((stats.instances, stats.culled), (0, 2));
+        assert_eq!(glyphs.len(), 0, "nothing was rasterised");
+    }
+
     #[test]
     fn steady_state_preparation_does_not_reallocate() {
         let mut list = DisplayList::new();
@@ -342,10 +462,11 @@ mod tests {
             list.fill_rect(Rect::from_xywh(i as f32, 0.0, 1.0, 1.0), Color::WHITE);
         }
         let mut out = Prepared::default();
-        prepare(&list, 1.0, TARGET, &mut out);
+        let mut glyphs = GlyphCache::new(4096);
+        prepare(&list, 1.0, TARGET, &mut glyphs, &mut out);
         let capacity = out.instances.capacity();
         let ptr = out.instances.as_ptr();
-        prepare(&list, 1.0, TARGET, &mut out);
+        prepare(&list, 1.0, TARGET, &mut glyphs, &mut out);
         assert_eq!(out.instances.capacity(), capacity);
         assert_eq!(out.instances.as_ptr(), ptr);
     }

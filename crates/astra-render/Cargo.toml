@@ -12,6 +12,7 @@ workspace = true
 
 [dependencies]
 astra-core.workspace = true
+astra-text.workspace = true
 bytemuck = { version = "1.25.2", features = ["derive"] }
 pollster = "1.0.3"
 wgpu = "31.0.1"
@@ -21,4 +22,8 @@ png = "0.18.1"
 
 [[bench]]
 name = "shapes"
+harness = false
+
+[[bench]]
+name = "text"
 harness = false

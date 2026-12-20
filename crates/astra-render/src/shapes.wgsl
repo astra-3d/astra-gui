@@ -1,5 +1,6 @@
-// Instanced signed-distance shapes: rounded rectangles with borders, and their soft
-// shadows, each limited by one rounded clip. One instance draws one shape as a quad.
+// Instanced shapes in one pipeline: rounded rectangles with borders, their soft shadows,
+// and glyphs from the atlas, each limited by one rounded clip. One instance draws one
+// shape or glyph as a quad, so paint order is instance order.
 //
 // Coordinates are physical pixels with the origin at the top-left. Colours arrive
 // premultiplied and sRGB-encoded; the target is a non-sRGB format, so blending happens in
@@ -11,6 +12,11 @@ struct Globals {
 }
 
 @group(0) @binding(0) var<uniform> globals: Globals;
+// Glyph coverage, one byte per texel.
+@group(0) @binding(1) var atlas: texture_2d<f32>;
+
+const KIND_SHADOW: f32 = 1.0;
+const KIND_GLYPH: f32 = 2.0;
 
 // Must match `Instance` in prepare.rs.
 struct InstanceIn {
@@ -90,18 +96,24 @@ fn coverage(d: f32) -> f32 {
 
 @fragment
 fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
-    let d = rounded_rect_distance(in.pixel, in.shape, in.radii);
     let kind = in.params.z;
 
     var color: vec4<f32>;
-    if kind > 0.5 {
+    if kind > KIND_GLYPH - 0.5 {
+        // Glyph: quads sit on whole pixels, so each pixel maps to exactly one texel and no
+        // filtering is needed. `shape.xy` is the offset from pixel to texel.
+        let texel = vec2<i32>(floor(in.pixel + in.shape.xy));
+        color = in.fill * textureLoad(atlas, texel, 0).r;
+    } else if kind > KIND_SHADOW - 0.5 {
         // Shadow: the shape's coverage blurred by a Gaussian, approximated by applying the
         // Gaussian's cumulative distribution to the signed distance. Exact for straight
         // edges; slightly soft at corners, which is not visible at shadow opacities.
+        let d = rounded_rect_distance(in.pixel, in.shape, in.radii);
         let sigma = max(in.params.y, 0.25);
         let alpha = 0.5 - 0.5 * erf(d / (sigma * 1.4142135));
         color = in.fill * alpha;
     } else {
+        let d = rounded_rect_distance(in.pixel, in.shape, in.radii);
         let outer = coverage(d);
         let border_width = in.params.x;
         if border_width > 0.0 {

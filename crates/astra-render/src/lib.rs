@@ -30,6 +30,7 @@
 //! `wgpu::TextureFormat`. Upgrading wgpu is therefore a breaking change of this crate.
 
 mod display_list;
+mod glyph_cache;
 mod gpu;
 mod headless;
 mod prepare;

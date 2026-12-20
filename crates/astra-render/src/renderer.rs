@@ -1,22 +1,27 @@
-//! The GPU backend: one pipeline of instanced signed-distance shapes.
+//! The GPU backend: one pipeline of instanced signed-distance shapes and atlas glyphs.
 
 use astra_core::{Color, Size};
 
 use crate::display_list::DisplayList;
+use crate::glyph_cache::{ATLAS_WIDTH, GlyphCache};
 use crate::gpu::GpuContext;
 use crate::prepare::{Instance, PrepareStats, Prepared, prepare};
 
 /// What one call to [`Renderer::render`] did.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RenderStats {
-    /// Shapes drawn.
+    /// Shapes and glyphs drawn.
     pub instances: usize,
+    /// Of `instances`, how many are glyphs.
+    pub glyphs: usize,
     /// Shapes skipped because they were invisible or outside the target or clip.
     pub culled: usize,
     /// Draw calls issued.
     pub draw_calls: u32,
     /// Bytes of instance data uploaded to the GPU.
     pub uploaded_bytes: usize,
+    /// Glyph images rasterised and uploaded to the atlas this frame.
+    pub glyphs_rasterized: usize,
 }
 
 /// A render target: a texture view of a known size and format.
@@ -39,9 +44,12 @@ pub struct Renderer {
     format: wgpu::TextureFormat,
     pipeline: wgpu::RenderPipeline,
     globals: wgpu::Buffer,
+    bind_group_layout: wgpu::BindGroupLayout,
     bind_group: wgpu::BindGroup,
     instances: wgpu::Buffer,
     prepared: Prepared,
+    glyphs: GlyphCache,
+    atlas: wgpu::Texture,
 }
 
 const INITIAL_INSTANCE_CAPACITY: u64 = 1024;
@@ -66,26 +74,34 @@ impl Renderer {
             mapped_at_creation: false,
         });
         let bind_group_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("astra globals"),
-            entries: &[wgpu::BindGroupLayoutEntry {
-                binding: 0,
-                visibility: wgpu::ShaderStages::VERTEX,
-                ty: wgpu::BindingType::Buffer {
-                    ty: wgpu::BufferBindingType::Uniform,
-                    has_dynamic_offset: false,
-                    min_binding_size: None,
+            label: Some("astra globals and atlas"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::VERTEX,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: None,
+                    },
+                    count: None,
                 },
-                count: None,
-            }],
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+            ],
         });
-        let bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("astra globals"),
-            layout: &bind_group_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: globals.as_entire_binding(),
-            }],
-        });
+        let max_atlas_height = device.limits().max_texture_dimension_2d.min(4096);
+        let glyphs = GlyphCache::new(max_atlas_height);
+        let atlas = create_atlas(device, glyphs.height());
+        let bind_group = create_bind_group(device, &bind_group_layout, &globals, &atlas);
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("astra shapes"),
             bind_group_layouts: &[Some(&bind_group_layout)],
@@ -133,10 +149,25 @@ impl Renderer {
             format,
             pipeline,
             globals,
+            bind_group_layout,
             bind_group,
             instances: create_instance_buffer(device, INITIAL_INSTANCE_CAPACITY),
             prepared: Prepared::default(),
+            glyphs,
+            atlas,
         }
+    }
+
+    /// Whether glyphs are hinted: fitted to the pixel grid by the font's instructions.
+    /// Off by default. Changing it empties the glyph cache.
+    pub fn set_text_hinting(&mut self, hinting: bool) {
+        self.glyphs.set_hinting(hinting);
+    }
+
+    /// Distinct glyph images in the atlas, and the atlas height in texels.
+    #[must_use]
+    pub fn glyph_cache_stats(&self) -> (usize, u32) {
+        (self.glyphs.len(), self.atlas.height())
     }
 
     /// The target texture format this renderer draws to.
@@ -157,8 +188,31 @@ impl Renderer {
         clear: Color,
     ) -> RenderStats {
         let target_size = Size::new(target.width as f32, target.height as f32);
-        let PrepareStats { instances, culled } =
-            prepare(list, scale, target_size, &mut self.prepared);
+        let mut stats = prepare(
+            list,
+            scale,
+            target_size,
+            &mut self.glyphs,
+            &mut self.prepared,
+        );
+        if self.prepared.atlas_full {
+            // The frame needs more glyphs than fit next to those cached from earlier frames.
+            // Start the atlas over and prepare again; whatever still does not fit is left out.
+            self.glyphs.clear();
+            stats = prepare(
+                list,
+                scale,
+                target_size,
+                &mut self.glyphs,
+                &mut self.prepared,
+            );
+        }
+        let PrepareStats {
+            instances,
+            glyphs,
+            culled,
+        } = stats;
+        let glyphs_rasterized = self.upload_glyphs(gpu, encoder);
 
         let bytes: &[u8] = bytemuck::cast_slice(&self.prepared.instances);
         if bytes.len() as u64 > self.instances.size() {
@@ -208,11 +262,105 @@ impl Renderer {
 
         RenderStats {
             instances,
+            glyphs,
             culled,
             draw_calls,
             uploaded_bytes: bytes.len(),
+            glyphs_rasterized,
         }
     }
+
+    /// Grows the atlas texture if the cache outgrew it, then writes new glyph images.
+    fn upload_glyphs(&mut self, gpu: &GpuContext, encoder: &mut wgpu::CommandEncoder) -> usize {
+        if self.glyphs.height() > self.atlas.height() {
+            let grown = create_atlas(&gpu.device, self.glyphs.height());
+            // Existing entries keep their places, so the old rows are copied across.
+            encoder.copy_texture_to_texture(
+                self.atlas.as_image_copy(),
+                grown.as_image_copy(),
+                self.atlas.size(),
+            );
+            self.atlas = grown;
+            self.bind_group = create_bind_group(
+                &gpu.device,
+                &self.bind_group_layout,
+                &self.globals,
+                &self.atlas,
+            );
+        }
+        let count = self.glyphs.uploads.len();
+        for upload in self.glyphs.uploads.drain(..) {
+            let len = (upload.width * upload.height) as usize;
+            gpu.queue.write_texture(
+                wgpu::TexelCopyTextureInfo {
+                    texture: &self.atlas,
+                    mip_level: 0,
+                    origin: wgpu::Origin3d {
+                        x: upload.x,
+                        y: upload.y,
+                        z: 0,
+                    },
+                    aspect: wgpu::TextureAspect::All,
+                },
+                &self.glyphs.upload_data[upload.offset..upload.offset + len],
+                wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(upload.width),
+                    rows_per_image: Some(upload.height),
+                },
+                wgpu::Extent3d {
+                    width: upload.width,
+                    height: upload.height,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        self.glyphs.upload_data.clear();
+        count
+    }
+}
+
+fn create_atlas(device: &wgpu::Device, height: u32) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("astra glyph atlas"),
+        size: wgpu::Extent3d {
+            width: ATLAS_WIDTH,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::R8Unorm,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING
+            | wgpu::TextureUsages::COPY_DST
+            | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
+}
+
+fn create_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    globals: &wgpu::Buffer,
+    atlas: &wgpu::Texture,
+) -> wgpu::BindGroup {
+    let view = atlas.create_view(&wgpu::TextureViewDescriptor::default());
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("astra globals and atlas"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: globals.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&view),
+            },
+        ],
+    })
 }
 
 fn create_instance_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
