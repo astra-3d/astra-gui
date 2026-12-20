@@ -4,6 +4,7 @@
 //!
 //! - Geometry in logical units: points, sizes, rects, insets, corner radii.
 //! - Colour: storage, conversion, and the mixing operations the theme derives tones with.
+//! - Font and paragraph descriptions (family, size, weight, alignment): data only.
 //! - Scalar helpers.
 //!
 //! Still to come: stable identifiers, affine transforms and easing curves, each added in
@@ -15,9 +16,11 @@
 //! dependencies and must stay that way: every other crate depends on it.
 
 mod color;
+mod font;
 mod geometry;
 
 pub use color::Color;
+pub use font::{FontFamily, FontStyle, FontWeight, LineHeight, TextAlign, TextStyle};
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
 
 /// Linearly interpolates from `a` to `b`.
