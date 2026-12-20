@@ -1,0 +1,118 @@
+//! Events delivered to widgets. Positions are logical pixels in window coordinates.
+
+use std::time::Duration;
+
+use astra_core::{Key, Modifiers, Point, PointerButton, ScrollDelta};
+
+/// An event delivered to a widget.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum Event {
+    /// The pointer moved. Sent to the widget under it, or to the widget holding the
+    /// pointer after a press.
+    PointerMove {
+        /// Pointer position.
+        position: Point,
+    },
+    /// A pointer button was pressed.
+    PointerDown {
+        /// Pointer position.
+        position: Point,
+        /// Which button.
+        button: PointerButton,
+    },
+    /// A pointer button was released. Sent to the widget that handled the press.
+    PointerUp {
+        /// Pointer position.
+        position: Point,
+        /// Which button.
+        button: PointerButton,
+    },
+    /// The pointer came over the widget or one of its children.
+    PointerEnter,
+    /// The pointer is no longer over the widget or any of its children.
+    PointerLeave,
+    /// The wheel or trackpad scrolled over the widget.
+    Scroll {
+        /// Pointer position.
+        position: Point,
+        /// How far.
+        delta: ScrollDelta,
+    },
+    /// A key was pressed or released. Sent to the focused widget, then its ancestors.
+    Key(KeyEvent),
+    /// The widget received keyboard focus.
+    FocusIn,
+    /// The widget lost keyboard focus.
+    FocusOut,
+    /// A frame is about to be drawn and the widget asked for animation frames. `elapsed`
+    /// is the time since the UI started; request another frame to keep animating.
+    AnimationFrame {
+        /// Time since the UI was created.
+        elapsed: Duration,
+    },
+}
+
+impl Event {
+    /// The pointer position, for pointer events.
+    #[must_use]
+    pub fn position(&self) -> Option<Point> {
+        match self {
+            Event::PointerMove { position }
+            | Event::PointerDown { position, .. }
+            | Event::PointerUp { position, .. }
+            | Event::Scroll { position, .. } => Some(*position),
+            _ => None,
+        }
+    }
+}
+
+/// A key press or release.
+#[derive(Clone, Debug, PartialEq)]
+pub struct KeyEvent {
+    /// The key.
+    pub key: Key,
+    /// Pressed or released.
+    pub pressed: bool,
+    /// Whether the press repeats because the key is held.
+    pub repeat: bool,
+    /// Text the press produces, if any.
+    pub text: Option<String>,
+    /// Modifiers held at the time.
+    pub modifiers: Modifiers,
+}
+
+/// Input as it arrives from the window, before routing. The application runner converts
+/// platform events into these; tests construct them directly.
+#[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
+pub enum InputEvent {
+    /// The pointer moved to `position`.
+    PointerMove(Point),
+    /// The pointer left the window.
+    PointerLeave,
+    /// A button was pressed or released at the last pointer position.
+    PointerButton {
+        /// Which button.
+        button: PointerButton,
+        /// Pressed or released.
+        pressed: bool,
+    },
+    /// Scrolling at the last pointer position.
+    Scroll(ScrollDelta),
+    /// A key was pressed or released.
+    Key {
+        /// The key.
+        key: Key,
+        /// Pressed or released.
+        pressed: bool,
+        /// Whether the press repeats.
+        repeat: bool,
+        /// Text produced, if any.
+        text: Option<String>,
+    },
+    /// The held modifiers changed.
+    Modifiers(Modifiers),
+    /// The window lost keyboard focus: held keys and buttons are forgotten.
+    WindowFocusLost,
+}

@@ -286,7 +286,15 @@ impl Tracker {
         if !runtime::is_alive(self.id) {
             return f();
         }
-        runtime::as_observer(self.id, f)
+        runtime::as_observer(self.id, true, f)
+    }
+
+    /// Runs `f`, adding what it reads to what the tracker already watches.
+    pub fn track_more<R>(&self, f: impl FnOnce() -> R) -> R {
+        if !runtime::is_alive(self.id) {
+            return f();
+        }
+        runtime::as_observer(self.id, false, f)
     }
 
     /// Stops tracking.

@@ -361,10 +361,13 @@ fn as_owner_and_observer<R>(id: NodeId, f: impl FnOnce() -> R) -> R {
     result
 }
 
-/// Runs `f` with `id` as the observer only, replacing what `id` read before.
-pub(crate) fn as_observer<R>(id: NodeId, f: impl FnOnce() -> R) -> R {
+/// Runs `f` with `id` as the observer only. With `replace`, what `id` read before is
+/// forgotten; without, `f`'s reads are added to it.
+pub(crate) fn as_observer<R>(id: NodeId, replace: bool, f: impl FnOnce() -> R) -> R {
     let saved = with_rt(|rt| {
-        rt.clear_sources(id);
+        if replace {
+            rt.clear_sources(id);
+        }
         if let Some(node) = rt.node_mut(id) {
             node.state = State::Clean;
         }

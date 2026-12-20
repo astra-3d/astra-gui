@@ -1,0 +1,230 @@
+//! What a widget can see and do from each of its methods.
+
+use std::time::Duration;
+
+use astra_core::{CursorIcon, Modifiers, Rect};
+use astra_layout::SizeHint;
+use astra_render::DisplayList;
+use astra_text::FontSystem;
+
+use crate::ui::{Ui, WidgetId};
+
+/// Passed to [`Widget::measure`](crate::Widget::measure).
+pub struct MeasureCx<'a> {
+    pub(crate) ui: &'a mut Ui,
+    pub(crate) id: WidgetId,
+    pub(crate) child_hints: &'a [SizeHint],
+}
+
+impl MeasureCx<'_> {
+    /// The widget being measured.
+    #[must_use]
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    /// The size hints of the widget's children, in order.
+    #[must_use]
+    pub fn child_hints(&self) -> &[SizeHint] {
+        self.child_hints
+    }
+
+    /// Fonts, for laying out text.
+    pub fn fonts(&mut self) -> &mut FontSystem {
+        &mut self.ui.fonts
+    }
+}
+
+/// Passed to [`Widget::arrange`](crate::Widget::arrange).
+pub struct ArrangeCx<'a> {
+    pub(crate) ui: &'a mut Ui,
+    pub(crate) id: WidgetId,
+    pub(crate) rect: Rect,
+    pub(crate) child_hints: &'a [SizeHint],
+    pub(crate) child_rects: &'a mut [Rect],
+}
+
+impl ArrangeCx<'_> {
+    /// The widget being arranged.
+    #[must_use]
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    /// The widget's own rectangle.
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// The number of children.
+    #[must_use]
+    pub fn child_count(&self) -> usize {
+        self.child_hints.len()
+    }
+
+    /// The size hints of the children, in order.
+    #[must_use]
+    pub fn child_hints(&self) -> &[SizeHint] {
+        self.child_hints
+    }
+
+    /// Gives child `index` the rectangle `rect`. A child not placed keeps an empty
+    /// rectangle and is neither drawn nor hit.
+    pub fn place_child(&mut self, index: usize, rect: Rect) {
+        if let Some(slot) = self.child_rects.get_mut(index) {
+            *slot = rect;
+        }
+    }
+
+    /// Fonts, for laying out text.
+    pub fn fonts(&mut self) -> &mut FontSystem {
+        &mut self.ui.fonts
+    }
+}
+
+/// Passed to [`Widget::paint`](crate::Widget::paint).
+pub struct PaintCx<'a> {
+    pub(crate) ui: &'a mut Ui,
+    pub(crate) id: WidgetId,
+    pub(crate) rect: Rect,
+    pub(crate) list: &'a mut DisplayList,
+}
+
+impl PaintCx<'_> {
+    /// The widget being painted.
+    #[must_use]
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    /// The widget's rectangle.
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        self.rect
+    }
+
+    /// Where to record drawing. It holds only this widget's drawing, kept until the widget
+    /// repaints.
+    pub fn list(&mut self) -> &mut DisplayList {
+        self.list
+    }
+
+    /// Whether the pointer is over the widget or one of its children. The widget is
+    /// repainted when this changes.
+    #[must_use]
+    pub fn is_hovered(&self) -> bool {
+        self.ui.is_hovered(self.id)
+    }
+
+    /// Whether the widget holds the pointer after handling a press. The widget is
+    /// repainted when this changes.
+    #[must_use]
+    pub fn is_pressed(&self) -> bool {
+        self.ui.capture == Some(self.id)
+    }
+
+    /// Whether the widget has keyboard focus. The widget is repainted when this changes.
+    #[must_use]
+    pub fn has_focus(&self) -> bool {
+        self.ui.focus == Some(self.id)
+    }
+
+    /// Fonts, for laying out text.
+    pub fn fonts(&mut self) -> &mut FontSystem {
+        &mut self.ui.fonts
+    }
+}
+
+/// Passed to [`Widget::event`](crate::Widget::event) and
+/// [`Widget::mounted`](crate::Widget::mounted).
+pub struct EventCx<'a> {
+    pub(crate) ui: &'a mut Ui,
+    pub(crate) id: WidgetId,
+}
+
+impl EventCx<'_> {
+    /// The widget handling the event.
+    #[must_use]
+    pub fn id(&self) -> WidgetId {
+        self.id
+    }
+
+    /// The widget's rectangle from the last layout.
+    #[must_use]
+    pub fn rect(&self) -> Rect {
+        self.ui.rect(self.id).unwrap_or(Rect::ZERO)
+    }
+
+    /// Repaints the widget in the next frame. Only needed for state that is not in
+    /// signals; signals read while painting repaint the widget by themselves.
+    pub fn request_paint(&mut self) {
+        self.ui.mark_paint(self.id);
+    }
+
+    /// Measures and arranges the widget again in the next frame.
+    pub fn request_layout(&mut self) {
+        self.ui.mark_layout(self.id);
+    }
+
+    /// Asks for an [`Event::AnimationFrame`](crate::Event::AnimationFrame) before the
+    /// next frame. Ask again from that event to keep animating.
+    pub fn request_animation(&mut self) {
+        if !self.ui.animating.contains(&self.id) {
+            self.ui.animating.push(self.id);
+        }
+    }
+
+    /// Takes keyboard focus.
+    pub fn request_focus(&mut self) {
+        self.ui.pending_focus = Some(Some(self.id));
+    }
+
+    /// Gives up keyboard focus, if the widget has it.
+    pub fn release_focus(&mut self) {
+        if self.ui.focus == Some(self.id) {
+            self.ui.pending_focus = Some(None);
+        }
+    }
+
+    /// Sets the cursor shown while the pointer is over the widget. Reset to the default
+    /// on every pointer move, so set it when handling one.
+    pub fn set_cursor(&mut self, cursor: CursorIcon) {
+        self.ui.cursor = cursor;
+    }
+
+    /// Whether the pointer is over the widget or one of its children.
+    #[must_use]
+    pub fn is_hovered(&self) -> bool {
+        self.ui.is_hovered(self.id)
+    }
+
+    /// Whether the widget holds the pointer after handling a press.
+    #[must_use]
+    pub fn is_pressed(&self) -> bool {
+        self.ui.capture == Some(self.id)
+    }
+
+    /// Whether the widget has keyboard focus.
+    #[must_use]
+    pub fn has_focus(&self) -> bool {
+        self.ui.focus == Some(self.id)
+    }
+
+    /// The modifier keys held now.
+    #[must_use]
+    pub fn modifiers(&self) -> Modifiers {
+        self.ui.modifiers
+    }
+
+    /// Time since the UI was created, as of the current frame.
+    #[must_use]
+    pub fn elapsed(&self) -> Duration {
+        self.ui.elapsed
+    }
+
+    /// Fonts, for laying out text.
+    pub fn fonts(&mut self) -> &mut FontSystem {
+        &mut self.ui.fonts
+    }
+}
