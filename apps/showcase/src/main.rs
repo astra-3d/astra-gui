@@ -1,9 +1,181 @@
 //! The Astra showcase.
 //!
 //! This will become the widget gallery and the Hesiod-parity demo described in
-//! `docs/hesiod-gui-reference.md`. At the scaffold stage it only reports the version.
+//! `docs/hesiod-gui-reference.md`. As of M1 it shows a mock-up of the Hesiod main window
+//! built from rounded rectangles, borders, shadows and clips.
+//!
+//! ```text
+//! showcase                                   open a window
+//! showcase --frames N                        open a window, exit after N frames
+//! showcase --idle SECONDS                    open a window, leave it alone, then exit and
+//!                                            report how many frames were drawn
+//! showcase --screenshot out.png [--size 1918x1031] [--scale 1]
+//!                                            render offscreen to a PNG, no window
+//! ```
+//!
+//! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
 
-fn main() {
-    println!("Astra showcase, astra {}", astra::VERSION);
-    println!("Scaffold stage: the crate layers compile, and no window is opened yet.");
+mod shell;
+
+use std::path::PathBuf;
+use std::process::ExitCode;
+
+use astra::app::{AppOptions, WindowOptions};
+use astra::render::{DisplayList, GpuContext, Renderer, wgpu};
+use astra::style::UiScale;
+use astra::{Color, Size};
+
+const BACKGROUND: Color = Color::from_hex(0x2B2B2B);
+
+struct Args {
+    screenshot: Option<PathBuf>,
+    size: (u32, u32),
+    scale: f32,
+    frames: Option<u64>,
+    idle: Option<f64>,
+}
+
+fn parse_args() -> Result<Args, String> {
+    let mut args = Args {
+        screenshot: None,
+        size: (1918, 1031),
+        scale: 1.0,
+        frames: None,
+        idle: None,
+    };
+    let mut it = std::env::args().skip(1);
+    while let Some(arg) = it.next() {
+        let mut value = || it.next().ok_or_else(|| format!("{arg} needs a value"));
+        match arg.as_str() {
+            "--screenshot" => args.screenshot = Some(PathBuf::from(value()?)),
+            "--size" => {
+                let v = value()?;
+                let (w, h) = v
+                    .split_once('x')
+                    .and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)))
+                    .ok_or_else(|| format!("--size expects WIDTHxHEIGHT, got {v}"))?;
+                args.size = (w, h);
+            }
+            "--scale" => {
+                let v = value()?;
+                args.scale = v
+                    .parse()
+                    .map_err(|_| format!("--scale expects a number, got {v}"))?;
+            }
+            "--frames" => {
+                let v = value()?;
+                args.frames = Some(
+                    v.parse()
+                        .map_err(|_| format!("--frames expects a count, got {v}"))?,
+                );
+            }
+            "--idle" => {
+                let v = value()?;
+                let secs: f64 = v
+                    .parse()
+                    .map_err(|_| format!("--idle expects seconds, got {v}"))?;
+                if !(secs.is_finite() && secs > 0.0) {
+                    return Err(format!(
+                        "--idle expects a positive number of seconds, got {v}"
+                    ));
+                }
+                args.idle = Some(secs);
+            }
+            "--help" | "-h" => {
+                return Err("usage: showcase [--frames N | --idle SECONDS] \
+                            [--screenshot PATH [--size WxH] [--scale S]]"
+                    .into());
+            }
+            other => return Err(format!("unknown argument {other}")),
+        }
+    }
+    Ok(args)
+}
+
+fn main() -> ExitCode {
+    let args = match parse_args() {
+        Ok(args) => args,
+        Err(message) => {
+            eprintln!("{message}");
+            return ExitCode::from(2);
+        }
+    };
+    let result = match &args.screenshot {
+        Some(path) => screenshot(path, args.size, args.scale),
+        None => windowed(args.frames, args.idle),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("showcase: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
+    let ui_scale = match std::env::var("ASTRA_UI_SCALE") {
+        Ok(v) => {
+            let parsed = v.parse::<f32>().unwrap_or(f32::NAN);
+            let sanitized = UiScale::sanitize(parsed);
+            if sanitized.corrected {
+                eprintln!(
+                    "ASTRA_UI_SCALE={v} is not in {}..={}; using {}",
+                    UiScale::MIN,
+                    UiScale::MAX,
+                    sanitized.scale.get()
+                );
+            }
+            sanitized.scale
+        }
+        Err(_) => UiScale::DEFAULT,
+    };
+    let options = AppOptions {
+        window: WindowOptions {
+            title: format!("Astra showcase {}", astra::VERSION),
+            size: Size::new(1440.0, 860.0),
+            min_size: Some(Size::new(800.0, 500.0)),
+            resizable: true,
+        },
+        ui_scale,
+        background: BACKGROUND,
+        exit_after_frames: frames,
+        exit_after: idle.map(std::time::Duration::from_secs_f64),
+    };
+    let report = astra::run(options, shell::paint).map_err(|e| e.to_string())?;
+    println!("adapter: {}", report.adapter);
+    println!("frames presented: {}", report.frames);
+    Ok(())
+}
+
+fn screenshot(path: &PathBuf, (width, height): (u32, u32), scale: f32) -> Result<(), String> {
+    let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
+    let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+    let mut list = DisplayList::new();
+    shell::paint(
+        &mut list,
+        Size::new(width as f32 / scale, height as f32 / scale),
+    );
+    let (image, stats) = renderer
+        .render_to_image(&gpu, &list, width, height, scale, BACKGROUND)
+        .map_err(|e| e.to_string())?;
+
+    let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    let mut encoder = png::Encoder::new(std::io::BufWriter::new(file), image.width, image.height);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    encoder
+        .write_header()
+        .and_then(|mut w| w.write_image_data(&image.pixels))
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    println!(
+        "wrote {} ({}x{}, {} shapes, {} draw call) on {}",
+        path.display(),
+        image.width,
+        image.height,
+        stats.instances,
+        stats.draw_calls,
+        gpu.adapter_summary()
+    );
+    Ok(())
 }

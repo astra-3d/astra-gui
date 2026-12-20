@@ -11,3 +11,5 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+astra-core.workspace = true
+winit = "0.30.13"

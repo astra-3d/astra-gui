@@ -12,3 +12,4 @@ workspace = true
 
 [dependencies]
 astra = { workspace = true, features = ["full"] }
+png = "0.18.1"

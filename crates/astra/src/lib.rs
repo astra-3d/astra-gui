@@ -20,9 +20,26 @@
 //! | `nodegraph` | `astra-nodegraph` | `nodegraph` |
 //! | `viewport` | `astra-viewport` | `viewport` |
 //!
-//! The project is at the scaffold stage: the layers exist and compile, and nothing renders
-//! yet. See `PROJECT.md` in the repository for the roadmap.
+//! # Status
+//!
+//! Milestone M1: [`run`] opens a window and paints a [`DisplayList`](render::DisplayList)
+//! of rounded rectangles, borders, shadows and clips, on the GPU, only when the window
+//! needs drawing. There is no text, layout or widget tree yet. See `PROJECT.md` in the
+//! repository for the roadmap.
+//!
+//! ```no_run
+//! use astra::{Color, Rect, app::AppOptions};
+//!
+//! astra::run(AppOptions::default(), |list, size| {
+//!     let card = Rect::from_xywh(20.0, 20.0, size.width - 40.0, 120.0);
+//!     list.fill_rounded_rect(card, 8.0, Color::from_hex(0x2B2B2B));
+//! })
+//! .expect("the window ran");
+//! ```
 
+pub mod app;
+
+pub use app::run;
 pub use astra_core::*;
 
 #[cfg(feature = "canvas")]
