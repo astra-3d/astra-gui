@@ -1,12 +1,12 @@
 [workspace]
 resolver = "3"
-members = ["crates/*", "apps/*"]
+members = ["crates/*", "apps/*", "tools/*"]
 
 [workspace.package]
 version = "0.0.0"
 edition = "2024"
-# Floor set by edition 2024. Not CI-tested yet; MSRV policy is an open item in PROJECT.md.
-rust-version = "1.85"
+# Set by the highest MSRV among direct dependencies (wgpu 31). See the MSRV policy in PROJECT.md.
+rust-version = "1.87"
 license = "MIT OR Apache-2.0"
 # Nothing is published until the crates.io name question in PROJECT.md is settled.
 publish = false

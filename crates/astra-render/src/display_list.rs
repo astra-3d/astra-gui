@@ -1,0 +1,194 @@
+//! The display list: what to draw, in logical pixels, independent of any GPU API.
+
+use astra_core::{Color, CornerRadii, Rect, Vec2};
+
+/// A border drawn along the inside edge of a shape, so it never makes the shape larger.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Border {
+    /// Thickness in logical pixels. Any positive width is drawn at least one physical
+    /// pixel wide, so hairlines never disappear.
+    pub width: f32,
+    /// Colour of the border.
+    pub color: Color,
+}
+
+impl Border {
+    /// Creates a border.
+    #[must_use]
+    pub const fn new(width: f32, color: Color) -> Self {
+        Self { width, color }
+    }
+}
+
+/// A soft drop shadow cast by a rounded rectangle.
+///
+/// The parameters follow CSS `box-shadow`, so values can be carried over from a design
+/// tool: `blur` is the blur radius (twice the Gaussian standard deviation) and `spread`
+/// grows the shape before blurring. A layered shadow is several `BoxShadow`s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BoxShadow {
+    /// Displacement of the shadow from the shape.
+    pub offset: Vec2,
+    /// Blur radius in logical pixels. Zero gives a hard-edged shadow.
+    pub blur: f32,
+    /// Amount the shape is grown (positive) or shrunk (negative) before blurring.
+    pub spread: f32,
+    /// Shadow colour, usually black with low opacity.
+    pub color: Color,
+}
+
+/// One drawing command. Commands paint in order: later commands cover earlier ones.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    /// A rounded rectangle with a fill and an optional inside border.
+    RoundedRect {
+        /// Outer edge of the shape.
+        rect: Rect,
+        /// Corner radii. Radii larger than half the shorter side are reduced.
+        radii: CornerRadii,
+        /// Interior colour. Use [`Color::TRANSPARENT`] for an outline only.
+        fill: Color,
+        /// Optional border along the inside edge.
+        border: Option<Border>,
+    },
+    /// A soft shadow of a rounded rectangle. The shape itself is not drawn.
+    Shadow {
+        /// The shape casting the shadow, before offset and spread.
+        rect: Rect,
+        /// Corner radii of the shape.
+        radii: CornerRadii,
+        /// Shadow parameters.
+        shadow: BoxShadow,
+    },
+    /// Restricts later commands to the inside of a rounded rectangle, intersected with any
+    /// clip already in effect, until the matching [`Command::PopClip`].
+    PushClip {
+        /// The clip region.
+        rect: Rect,
+        /// Corner radii of the clip region; zero for a plain rectangle.
+        radii: CornerRadii,
+    },
+    /// Ends the most recent [`Command::PushClip`].
+    PopClip,
+}
+
+/// An ordered list of drawing commands in logical pixels.
+///
+/// Building a display list is cheap and allocation-free once its buffer has grown: call
+/// [`DisplayList::clear`] and reuse it each frame.
+#[derive(Clone, Debug, Default)]
+pub struct DisplayList {
+    commands: Vec<Command>,
+}
+
+impl DisplayList {
+    /// Creates an empty display list.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Creates an empty display list with room for `capacity` commands.
+    #[must_use]
+    pub fn with_capacity(capacity: usize) -> Self {
+        Self {
+            commands: Vec::with_capacity(capacity),
+        }
+    }
+
+    /// Removes every command, keeping the allocated buffer.
+    pub fn clear(&mut self) {
+        self.commands.clear();
+    }
+
+    /// The number of commands.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.commands.len()
+    }
+
+    /// Returns true if there are no commands.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.commands.is_empty()
+    }
+
+    /// The commands, in paint order.
+    #[must_use]
+    pub fn commands(&self) -> &[Command] {
+        &self.commands
+    }
+
+    /// Appends a command.
+    pub fn push(&mut self, command: Command) {
+        self.commands.push(command);
+    }
+
+    /// Appends every command of `other`.
+    pub fn extend_from(&mut self, other: &DisplayList) {
+        self.commands.extend_from_slice(&other.commands);
+    }
+
+    /// Fills a rectangle with square corners.
+    pub fn fill_rect(&mut self, rect: Rect, color: Color) {
+        self.rounded_rect(rect, CornerRadii::ZERO, color, None);
+    }
+
+    /// Fills a rounded rectangle.
+    pub fn fill_rounded_rect(&mut self, rect: Rect, radii: impl Into<CornerRadii>, color: Color) {
+        self.rounded_rect(rect, radii, color, None);
+    }
+
+    /// Draws a rounded rectangle's border without filling it.
+    pub fn stroke_rounded_rect(
+        &mut self,
+        rect: Rect,
+        radii: impl Into<CornerRadii>,
+        border: Border,
+    ) {
+        self.rounded_rect(rect, radii, Color::TRANSPARENT, Some(border));
+    }
+
+    /// Draws a rounded rectangle with a fill and an optional inside border.
+    pub fn rounded_rect(
+        &mut self,
+        rect: Rect,
+        radii: impl Into<CornerRadii>,
+        fill: Color,
+        border: Option<Border>,
+    ) {
+        self.commands.push(Command::RoundedRect {
+            rect,
+            radii: radii.into(),
+            fill,
+            border,
+        });
+    }
+
+    /// Draws the soft shadow of a rounded rectangle. Draw the shape itself afterwards.
+    pub fn box_shadow(&mut self, rect: Rect, radii: impl Into<CornerRadii>, shadow: BoxShadow) {
+        self.commands.push(Command::Shadow {
+            rect,
+            radii: radii.into(),
+            shadow,
+        });
+    }
+
+    /// Clips later commands to `rect` until [`DisplayList::pop_clip`].
+    pub fn push_clip(&mut self, rect: Rect) {
+        self.push_rounded_clip(rect, CornerRadii::ZERO);
+    }
+
+    /// Clips later commands to a rounded rectangle until [`DisplayList::pop_clip`].
+    pub fn push_rounded_clip(&mut self, rect: Rect, radii: impl Into<CornerRadii>) {
+        self.commands.push(Command::PushClip {
+            rect,
+            radii: radii.into(),
+        });
+    }
+
+    /// Ends the most recent clip. A pop without a matching push is ignored.
+    pub fn pop_clip(&mut self) {
+        self.commands.push(Command::PopClip);
+    }
+}
