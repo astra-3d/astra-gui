@@ -1,0 +1,13 @@
+[package]
+name = "astra-render"
+description = "Astra renderer: display list and batched GPU 2D backend."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

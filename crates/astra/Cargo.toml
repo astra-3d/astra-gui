@@ -1,0 +1,37 @@
+[package]
+name = "astra"
+description = "Astra: a performance-first, fully typed, native GUI library for Rust."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+default = ["widgets"]
+# The standard widget set and application chrome.
+widgets = ["dep:astra-widgets"]
+# Infinite pan/zoom scene.
+canvas = ["widgets", "dep:astra-canvas"]
+# Node graph editor, built on the canvas.
+nodegraph = ["canvas", "dep:astra-nodegraph"]
+# Application-driven GPU rendering embedded in the UI.
+viewport = ["dep:astra-viewport"]
+full = ["nodegraph", "viewport"]
+
+[dependencies]
+astra-canvas = { workspace = true, optional = true }
+astra-core.workspace = true
+astra-layout.workspace = true
+astra-nodegraph = { workspace = true, optional = true }
+astra-platform.workspace = true
+astra-reactive.workspace = true
+astra-render.workspace = true
+astra-style.workspace = true
+astra-text.workspace = true
+astra-ui.workspace = true
+astra-viewport = { workspace = true, optional = true }
+astra-widgets = { workspace = true, optional = true }

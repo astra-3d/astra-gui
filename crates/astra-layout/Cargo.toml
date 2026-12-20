@@ -1,0 +1,13 @@
+[package]
+name = "astra-layout"
+description = "Astra layout solver: flex, grid, stack and split layouts."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

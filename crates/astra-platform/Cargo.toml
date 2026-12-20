@@ -1,0 +1,13 @@
+[package]
+name = "astra-platform"
+description = "Astra platform layer: windows, event loop, input, DPI, clipboard, window chrome."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

@@ -1,0 +1,13 @@
+[package]
+name = "astra-ui"
+description = "Astra UI core: widget tree, event routing, focus, layers, animation, damage tracking."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

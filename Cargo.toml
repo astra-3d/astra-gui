@@ -1,0 +1,38 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+# Floor set by edition 2024. Not CI-tested yet; MSRV policy is an open item in PROJECT.md.
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+# Nothing is published until the crates.io name question in PROJECT.md is settled.
+publish = false
+
+[workspace.lints.rust]
+# Crates that must talk to the GPU or the OS opt back in per module, with a
+# safety comment on every block. See docs/architecture.md, "Unsafe policy".
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Internal crates only. External dependencies are added with `cargo add` in the
+# milestone that first needs them, so that no version is pinned before it is used.
+[workspace.dependencies]
+astra = { path = "crates/astra", version = "0.0.0" }
+astra-canvas = { path = "crates/astra-canvas", version = "0.0.0" }
+astra-core = { path = "crates/astra-core", version = "0.0.0" }
+astra-layout = { path = "crates/astra-layout", version = "0.0.0" }
+astra-nodegraph = { path = "crates/astra-nodegraph", version = "0.0.0" }
+astra-platform = { path = "crates/astra-platform", version = "0.0.0" }
+astra-reactive = { path = "crates/astra-reactive", version = "0.0.0" }
+astra-render = { path = "crates/astra-render", version = "0.0.0" }
+astra-style = { path = "crates/astra-style", version = "0.0.0" }
+astra-text = { path = "crates/astra-text", version = "0.0.0" }
+astra-ui = { path = "crates/astra-ui", version = "0.0.0" }
+astra-viewport = { path = "crates/astra-viewport", version = "0.0.0" }
+astra-widgets = { path = "crates/astra-widgets", version = "0.0.0" }

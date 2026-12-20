@@ -1,0 +1,13 @@
+[package]
+name = "astra-widgets"
+description = "Astra widget set: controls, application chrome, inspector editors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]

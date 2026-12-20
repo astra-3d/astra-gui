@@ -1,0 +1,13 @@
+[package]
+name = "astra-canvas"
+description = "Astra canvas: infinite pan/zoom 2D scene with culling and level of detail."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
