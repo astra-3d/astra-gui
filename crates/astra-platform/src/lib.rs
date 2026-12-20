@@ -25,7 +25,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use astra_core::Size;
+use astra_core::{CursorIcon, Key, Modifiers, NamedKey, Point, PointerButton, ScrollDelta, Size};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -62,7 +62,7 @@ impl Default for WindowOptions {
 pub struct WindowId(winit::window::WindowId);
 
 /// Something that happened to a window.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum WindowEvent {
     /// The inner size changed. Values are physical pixels; either may be zero while the
@@ -88,6 +88,35 @@ pub enum WindowEvent {
     /// The window became fully hidden (`true`) or visible again (`false`). Applications can
     /// stop animating while occluded. Not every platform reports this.
     Occluded(bool),
+    /// The pointer moved over the window. The position is in physical pixels from the
+    /// top-left corner of the content area.
+    PointerMoved(Point),
+    /// The pointer entered the window.
+    PointerEntered,
+    /// The pointer left the window.
+    PointerLeft,
+    /// A pointer button was pressed (`pressed` is true) or released.
+    PointerButton {
+        /// Which button.
+        button: PointerButton,
+        /// Pressed or released.
+        pressed: bool,
+    },
+    /// The wheel or trackpad scrolled. Pixel deltas are physical pixels.
+    Scroll(ScrollDelta),
+    /// A key was pressed or released.
+    Key {
+        /// The key, as the keyboard layout names it.
+        key: Key,
+        /// Pressed or released.
+        pressed: bool,
+        /// Whether this press repeats because the key is held.
+        repeat: bool,
+        /// Text the press produces, if any. Text fields should insert this, not the key.
+        text: Option<String>,
+    },
+    /// The set of held modifier keys changed.
+    Modifiers(Modifiers),
 }
 
 /// The application's side of the event loop.
@@ -209,6 +238,25 @@ impl Window {
     pub fn set_title(&self, title: &str) {
         self.0.set_title(title);
     }
+
+    /// Changes the shape of the mouse cursor over the window.
+    pub fn set_cursor(&self, icon: CursorIcon) {
+        use winit::window::CursorIcon as C;
+        let icon = match icon {
+            CursorIcon::Default => C::Default,
+            CursorIcon::Pointer => C::Pointer,
+            CursorIcon::Text => C::Text,
+            CursorIcon::Crosshair => C::Crosshair,
+            CursorIcon::Grab => C::Grab,
+            CursorIcon::Grabbing => C::Grabbing,
+            CursorIcon::Move => C::Move,
+            CursorIcon::ResizeHorizontal => C::EwResize,
+            CursorIcon::ResizeVertical => C::NsResize,
+            CursorIcon::NotAllowed => C::NotAllowed,
+            CursorIcon::Progress => C::Progress,
+        };
+        self.0.set_cursor(icon);
+    }
 }
 
 impl HasWindowHandle for Window {
@@ -302,6 +350,37 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
             W::CloseRequested => WindowEvent::CloseRequested,
             W::Focused(focused) => WindowEvent::Focused(focused),
             W::Occluded(occluded) => WindowEvent::Occluded(occluded),
+            W::CursorMoved { position, .. } => {
+                WindowEvent::PointerMoved(Point::new(position.x as f32, position.y as f32))
+            }
+            W::CursorEntered { .. } => WindowEvent::PointerEntered,
+            W::CursorLeft { .. } => WindowEvent::PointerLeft,
+            W::MouseInput { state, button, .. } => WindowEvent::PointerButton {
+                button: pointer_button(button),
+                pressed: state.is_pressed(),
+            },
+            W::MouseWheel { delta, .. } => WindowEvent::Scroll(match delta {
+                winit::event::MouseScrollDelta::LineDelta(x, y) => ScrollDelta::Lines { x, y },
+                winit::event::MouseScrollDelta::PixelDelta(p) => ScrollDelta::Pixels {
+                    x: p.x as f32,
+                    y: p.y as f32,
+                },
+            }),
+            W::KeyboardInput { event, .. } => WindowEvent::Key {
+                key: key(&event.logical_key),
+                pressed: event.state.is_pressed(),
+                repeat: event.repeat,
+                text: event.text.as_ref().map(|t| t.to_string()),
+            },
+            W::ModifiersChanged(m) => {
+                let state = m.state();
+                WindowEvent::Modifiers(Modifiers {
+                    shift: state.shift_key(),
+                    ctrl: state.control_key(),
+                    alt: state.alt_key(),
+                    logo: state.super_key(),
+                })
+            }
             _ => return,
         };
         let platform = Platform {
@@ -310,4 +389,61 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
         };
         self.app.window_event(&platform, WindowId(window_id), event);
     }
+}
+
+fn pointer_button(button: winit::event::MouseButton) -> PointerButton {
+    use winit::event::MouseButton as M;
+    match button {
+        M::Left => PointerButton::Primary,
+        M::Right => PointerButton::Secondary,
+        M::Middle => PointerButton::Middle,
+        M::Back => PointerButton::Back,
+        M::Forward => PointerButton::Forward,
+        M::Other(n) => PointerButton::Other(n),
+    }
+}
+
+fn key(key: &winit::keyboard::Key) -> Key {
+    use winit::keyboard::{Key as K, NamedKey as N};
+    let named = match key {
+        K::Character(c) => return Key::Character(c.to_string()),
+        K::Named(n) => n,
+        _ => return Key::Unidentified,
+    };
+    Key::Named(match named {
+        N::Enter => NamedKey::Enter,
+        N::Tab => NamedKey::Tab,
+        N::Space => NamedKey::Space,
+        N::Escape => NamedKey::Escape,
+        N::Backspace => NamedKey::Backspace,
+        N::Delete => NamedKey::Delete,
+        N::Insert => NamedKey::Insert,
+        N::ArrowLeft => NamedKey::ArrowLeft,
+        N::ArrowRight => NamedKey::ArrowRight,
+        N::ArrowUp => NamedKey::ArrowUp,
+        N::ArrowDown => NamedKey::ArrowDown,
+        N::Home => NamedKey::Home,
+        N::End => NamedKey::End,
+        N::PageUp => NamedKey::PageUp,
+        N::PageDown => NamedKey::PageDown,
+        N::Shift => NamedKey::Shift,
+        N::Control => NamedKey::Control,
+        N::Alt => NamedKey::Alt,
+        N::Super | N::Meta => NamedKey::Logo,
+        N::CapsLock => NamedKey::CapsLock,
+        N::ContextMenu => NamedKey::ContextMenu,
+        N::F1 => NamedKey::F1,
+        N::F2 => NamedKey::F2,
+        N::F3 => NamedKey::F3,
+        N::F4 => NamedKey::F4,
+        N::F5 => NamedKey::F5,
+        N::F6 => NamedKey::F6,
+        N::F7 => NamedKey::F7,
+        N::F8 => NamedKey::F8,
+        N::F9 => NamedKey::F9,
+        N::F10 => NamedKey::F10,
+        N::F11 => NamedKey::F11,
+        N::F12 => NamedKey::F12,
+        _ => return Key::Unidentified,
+    })
 }

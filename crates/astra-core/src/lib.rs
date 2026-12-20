@@ -5,6 +5,7 @@
 //! - Geometry in logical units: points, sizes, rects, insets, corner radii.
 //! - Colour: storage, conversion, and the mixing operations the theme derives tones with.
 //! - Font and paragraph descriptions (family, size, weight, alignment): data only.
+//! - The vocabulary of user input: pointer buttons, scrolling, keys, modifiers, cursors.
 //! - Scalar helpers.
 //!
 //! Still to come: stable identifiers, affine transforms and easing curves, each added in
@@ -18,10 +19,12 @@
 mod color;
 mod font;
 mod geometry;
+mod input;
 
 pub use color::Color;
 pub use font::{FontFamily, FontStyle, FontWeight, LineHeight, TextAlign, TextStyle};
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
+pub use input::{CursorIcon, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
 
 /// Linearly interpolates from `a` to `b`.
 ///
