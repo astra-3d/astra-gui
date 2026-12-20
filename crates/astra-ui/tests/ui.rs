@@ -542,3 +542,47 @@ fn hover_and_focus_changes_repaint_the_widgets_involved() {
     f.ui.frame(Duration::ZERO);
     assert_eq!(take(&f.log), ["c paint"]);
 }
+
+#[test]
+fn a_theme_change_updates_only_widgets_that_read_it() {
+    struct Themed(Log);
+    impl Widget for Themed {
+        fn measure(&mut self, _cx: &mut MeasureCx<'_>) -> SizeHint {
+            SizeHint::fixed(Size::new(50.0, 10.0))
+        }
+        fn paint(&mut self, cx: &mut PaintCx<'_>) {
+            let color = cx.styles().palette.anchors.surface;
+            self.0.borrow_mut().push("themed paint".into());
+            let rect = cx.rect();
+            cx.list().fill_rect(rect, color);
+        }
+    }
+    let log: Log = Rc::default();
+    let column = Element::new(Column(BoxLayout::column()))
+        .child(Themed(Rc::clone(&log)))
+        .child(Leaf::new("plain", &log));
+    let mut ui = Ui::new(fonts(), column);
+    ui.set_size(Size::new(50.0, 50.0));
+    ui.frame(Duration::ZERO);
+    take(&log);
+    ui.set_theme(astra_style::Theme::light());
+    assert!(ui.needs_frame());
+    let stats = ui.frame(Duration::ZERO).1;
+    assert_eq!(stats.painted, 1);
+    assert_eq!(take(&log), ["themed paint"]);
+    assert!(matches!(
+        ui.display_list().commands()[0],
+        Command::RoundedRect { fill, .. } if fill == astra_style::Theme::light().anchors.surface
+    ));
+}
+
+#[test]
+fn dropping_the_ui_frees_its_reactive_state() {
+    let before = live_nodes();
+    let f = fixture();
+    // The fixture's own signals were created outside the UI and outlive it.
+    let outside = 6;
+    assert!(live_nodes() > before + outside);
+    drop(f.ui);
+    assert_eq!(live_nodes(), before + outside);
+}

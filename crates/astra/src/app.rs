@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use astra_core::{Color, CursorIcon, Point, ScrollDelta, Size};
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, RenderError, Renderer, WindowSurface};
-use astra_style::UiScale;
+use astra_style::{Theme, UiScale};
 use astra_text::FontSystem;
 use astra_ui::{Element, InputEvent, Ui};
 
@@ -25,6 +25,9 @@ pub struct AppOptions {
     pub ui_scale: UiScale,
     /// The colour the window is cleared to before painting.
     pub background: Color,
+    /// The theme a [`run_ui`] interface starts in. Change it later with
+    /// [`Ui::set_theme`].
+    pub theme: Theme,
     /// Whether glyphs are hinted (fitted to the pixel grid). Off keeps their designed
     /// shapes, as macOS does; on looks like text on Windows and most Linux desktops.
     pub text_hinting: bool,
@@ -42,6 +45,7 @@ impl Default for AppOptions {
             window: WindowOptions::default(),
             ui_scale: UiScale::DEFAULT,
             background: Color::from_hex(0x191919),
+            theme: Theme::default(),
             text_hinting: false,
             exit_after_frames: None,
             exit_after: None,
@@ -143,11 +147,13 @@ where
     Root: FnOnce() -> Element + 'static,
 {
     let loading = std::thread::spawn(fonts);
+    let theme = options.theme.clone();
     run_content(
         options,
         UiContent::Starting {
             loading: Some(loading),
             root: Some(Box::new(root)),
+            theme: Some(Box::new(theme)),
         },
     )
 }
@@ -212,19 +218,26 @@ enum UiContent {
     Starting {
         loading: Option<std::thread::JoinHandle<FontSystem>>,
         root: Option<RootFn>,
+        theme: Option<Box<Theme>>,
     },
     Running(Box<Ui>),
 }
 
 impl UiContent {
     fn ui(&mut self) -> &mut Ui {
-        if let UiContent::Starting { loading, root } = self {
+        if let UiContent::Starting {
+            loading,
+            root,
+            theme,
+        } = self
+        {
             let fonts = loading
                 .take()
                 .and_then(|l| l.join().ok())
                 .unwrap_or_else(FontSystem::new);
             let root = root.take().expect("root is built once");
-            *self = UiContent::Running(Box::new(Ui::new(fonts, root())));
+            let theme = theme.take().map(|t| *t).unwrap_or_default();
+            *self = UiContent::Running(Box::new(Ui::with_theme(fonts, theme, root())));
         }
         match self {
             UiContent::Running(ui) => ui,

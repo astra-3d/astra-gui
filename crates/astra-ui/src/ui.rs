@@ -6,8 +6,9 @@ use std::time::Duration;
 
 use astra_core::{CursorIcon, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size};
 use astra_layout::SizeHint;
-use astra_reactive::{Scope, Tracker};
+use astra_reactive::{Scope, Signal, Tracker, signal};
 use astra_render::DisplayList;
+use astra_style::{Styles, Theme};
 use astra_text::FontSystem;
 
 use crate::context::{ArrangeCx, EventCx, MeasureCx, PaintCx};
@@ -96,6 +97,10 @@ pub struct Ui {
     layers: Vec<WidgetId>,
     size: Size,
     pub(crate) fonts: FontSystem,
+    /// Owns every widget's scope and the UI's own signals; disposed on drop.
+    scope: Scope,
+    /// The theme and its palette. Widgets that read it are updated when it changes.
+    pub(crate) styles: Signal<Rc<Styles>>,
     /// Widgets whose tracked signals changed, reported by their trackers.
     reported: Rc<RefCell<Vec<(WidgetId, Dirt)>>>,
     hover_path: Vec<WidgetId>,
@@ -112,8 +117,15 @@ pub struct Ui {
 }
 
 impl Ui {
-    /// A UI whose root is `root`, laying text out with `fonts`.
+    /// A UI whose root is `root`, laying text out with `fonts`, in the default theme.
     pub fn new(fonts: FontSystem, root: impl Into<Element>) -> Self {
+        Self::with_theme(fonts, Theme::default(), root)
+    }
+
+    /// A UI whose root is `root`, laying text out with `fonts`, in `theme`.
+    pub fn with_theme(fonts: FontSystem, theme: Theme, root: impl Into<Element>) -> Self {
+        let scope = Scope::new();
+        let styles = scope.run(|| signal(Rc::new(Styles::new(theme))));
         let mut ui = Self {
             nodes: Vec::new(),
             free: Vec::new(),
@@ -124,6 +136,8 @@ impl Ui {
             layers: Vec::new(),
             size: Size::ZERO,
             fonts,
+            scope,
+            styles,
             reported: Rc::default(),
             hover_path: Vec::new(),
             capture: None,
@@ -279,7 +293,7 @@ impl Ui {
         let parent_scope = parent.and_then(|p| self.node(p)).map(|n| n.scope);
         let scope = match parent_scope {
             Some(s) => s.run(Scope::new),
-            None => Scope::new(),
+            None => self.scope.run(Scope::new),
         };
         let index = self.free.pop();
         let generation = index.map_or(0, |i| self.nodes[i as usize].generation.wrapping_add(1));
@@ -417,6 +431,21 @@ impl Ui {
 
     fn tops(&self) -> impl Iterator<Item = WidgetId> + '_ {
         std::iter::once(self.root).chain(self.layers.iter().copied())
+    }
+
+    // ---- Theme -----------------------------------------------------------------------
+
+    /// The current theme and palette, without subscribing to changes. Widgets read it
+    /// through their context instead, which updates them when it changes.
+    #[must_use]
+    pub fn styles(&self) -> Rc<Styles> {
+        self.styles.get_untracked()
+    }
+
+    /// Changes the theme. Widgets that read it while measuring relayout; widgets that
+    /// read it while painting repaint; others are not visited.
+    pub fn set_theme(&mut self, theme: Theme) {
+        self.styles.set(Rc::new(Styles::new(theme)));
     }
 
     // ---- Frame -----------------------------------------------------------------------
@@ -912,6 +941,16 @@ impl Ui {
             walk(self, top, 0, &mut out);
         }
         out
+    }
+}
+
+impl Drop for Ui {
+    fn drop(&mut self) {
+        // Widgets go first, while the signals they may touch in `drop` still exist.
+        for node in &mut self.nodes {
+            node.widget = None;
+        }
+        self.scope.dispose();
     }
 }
 

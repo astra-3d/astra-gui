@@ -1,10 +1,12 @@
 //! What a widget can see and do from each of its methods.
 
+use std::rc::Rc;
 use std::time::Duration;
 
 use astra_core::{CursorIcon, Modifiers, Rect};
 use astra_layout::SizeHint;
 use astra_render::DisplayList;
+use astra_style::Styles;
 use astra_text::FontSystem;
 
 use crate::ui::{Ui, WidgetId};
@@ -27,6 +29,12 @@ impl MeasureCx<'_> {
     #[must_use]
     pub fn child_hints(&self) -> &[SizeHint] {
         self.child_hints
+    }
+
+    /// The theme and palette. Reading it here subscribes the widget to theme changes.
+    #[must_use]
+    pub fn styles(&self) -> Rc<Styles> {
+        self.ui.styles.get()
     }
 
     /// Fonts, for laying out text.
@@ -75,6 +83,12 @@ impl ArrangeCx<'_> {
         if let Some(slot) = self.child_rects.get_mut(index) {
             *slot = rect;
         }
+    }
+
+    /// The theme and palette. Reading it here subscribes the widget to theme changes.
+    #[must_use]
+    pub fn styles(&self) -> Rc<Styles> {
+        self.ui.styles.get()
     }
 
     /// Fonts, for laying out text.
@@ -128,6 +142,12 @@ impl PaintCx<'_> {
     #[must_use]
     pub fn has_focus(&self) -> bool {
         self.ui.focus == Some(self.id)
+    }
+
+    /// The theme and palette. Reading it here subscribes the widget to theme changes.
+    #[must_use]
+    pub fn styles(&self) -> Rc<Styles> {
+        self.ui.styles.get()
     }
 
     /// Fonts, for laying out text.
@@ -221,6 +241,12 @@ impl EventCx<'_> {
     #[must_use]
     pub fn elapsed(&self) -> Duration {
         self.ui.elapsed
+    }
+
+    /// The theme and palette. Reading it here subscribes the widget to theme changes.
+    #[must_use]
+    pub fn styles(&self) -> Rc<Styles> {
+        self.ui.styles.get()
     }
 
     /// Fonts, for laying out text.

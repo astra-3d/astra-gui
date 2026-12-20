@@ -163,6 +163,7 @@ fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
         text_hinting: TEXT_HINTING,
         exit_after_frames: frames,
         exit_after: idle.map(std::time::Duration::from_secs_f64),
+        ..AppOptions::default()
     };
     let shell = shell::Shell::new(&mut fonts());
     let report =
