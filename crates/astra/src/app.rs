@@ -23,6 +23,9 @@ pub struct AppOptions {
     pub ui_scale: UiScale,
     /// The colour the window is cleared to before painting.
     pub background: Color,
+    /// Whether glyphs are hinted (fitted to the pixel grid). Off keeps their designed
+    /// shapes, as macOS does; on looks like text on Windows and most Linux desktops.
+    pub text_hinting: bool,
     /// Exit after this many frames have been presented, redrawing continuously until then.
     /// For smoke tests and throughput measurements; leave `None` for a normal application.
     pub exit_after_frames: Option<u64>,
@@ -37,6 +40,7 @@ impl Default for AppOptions {
             window: WindowOptions::default(),
             ui_scale: UiScale::DEFAULT,
             background: Color::from_hex(0x191919),
+            text_hinting: false,
             exit_after_frames: None,
             exit_after: None,
         }
@@ -147,7 +151,8 @@ impl<F: FnMut(&mut DisplayList, Size)> Runner<F> {
         let window = platform.create_window(&self.options.window)?;
         let (width, height) = window.physical_size();
         let (gpu, surface) = GpuContext::new_with_window(window.clone(), width, height)?;
-        let renderer = Renderer::new(&gpu, surface.format());
+        let mut renderer = Renderer::new(&gpu, surface.format());
+        renderer.set_text_hinting(self.options.text_hinting);
         self.report.adapter = gpu.adapter_summary();
         window.request_redraw();
         if let Some(delay) = self.options.exit_after {

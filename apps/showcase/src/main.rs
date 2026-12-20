@@ -1,8 +1,8 @@
 //! The Astra showcase.
 //!
 //! This will become the widget gallery and the Hesiod-parity demo described in
-//! `docs/hesiod-gui-reference.md`. As of M1 it shows a mock-up of the Hesiod main window
-//! built from rounded rectangles, borders, shadows and clips.
+//! `docs/hesiod-gui-reference.md`. As of M2 it shows a mock-up of the Hesiod main window
+//! built from rounded rectangles, borders, shadows, clips and text.
 //!
 //! ```text
 //! showcase                                   open a window
@@ -23,9 +23,30 @@ use std::process::ExitCode;
 use astra::app::{AppOptions, WindowOptions};
 use astra::render::{DisplayList, GpuContext, Renderer, wgpu};
 use astra::style::UiScale;
+use astra::text::FontSystem;
 use astra::{Color, Size};
 
 const BACKGROUND: Color = Color::from_hex(0x2B2B2B);
+
+/// Hesiod's interface font, bundled so the replica looks the same on every machine.
+const FONTS: [&[u8]; 2] = [
+    include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf"),
+    include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf"),
+];
+
+/// The reference was captured on Linux, where Qt hints text; hinted glyphs match its cap
+/// heights and stems exactly (measured with `tools/parity`).
+const TEXT_HINTING: bool = true;
+
+/// A font system with only the bundled fonts, so renders do not depend on what is
+/// installed.
+fn fonts() -> FontSystem {
+    let mut fonts = FontSystem::without_system_fonts();
+    for data in FONTS {
+        fonts.register_font(data.to_vec());
+    }
+    fonts
+}
 
 struct Args {
     screenshot: Option<PathBuf>,
@@ -139,10 +160,13 @@ fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
         },
         ui_scale,
         background: BACKGROUND,
+        text_hinting: TEXT_HINTING,
         exit_after_frames: frames,
         exit_after: idle.map(std::time::Duration::from_secs_f64),
     };
-    let report = astra::run(options, shell::paint).map_err(|e| e.to_string())?;
+    let shell = shell::Shell::new(&mut fonts());
+    let report =
+        astra::run(options, |list, size| shell.paint(list, size)).map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
     println!("frames presented: {}", report.frames);
     Ok(())
@@ -151,8 +175,10 @@ fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
 fn screenshot(path: &PathBuf, (width, height): (u32, u32), scale: f32) -> Result<(), String> {
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
+    renderer.set_text_hinting(TEXT_HINTING);
+    let shell = shell::Shell::new(&mut fonts());
     let mut list = DisplayList::new();
-    shell::paint(
+    shell.paint(
         &mut list,
         Size::new(width as f32 / scale, height as f32 / scale),
     );
@@ -169,7 +195,7 @@ fn screenshot(path: &PathBuf, (width, height): (u32, u32), scale: f32) -> Result
         .and_then(|mut w| w.write_image_data(&image.pixels))
         .map_err(|e| format!("{}: {e}", path.display()))?;
     println!(
-        "wrote {} ({}x{}, {} shapes, {} draw call) on {}",
+        "wrote {} ({}x{}, {} shapes and glyphs, {} draw call) on {}",
         path.display(),
         image.width,
         image.height,

@@ -1,6 +1,6 @@
 //! A static mock-up of the Hesiod main window, drawn only with what Astra can render so
-//! far: rounded rectangles, borders, shadows and clips. No text, icons, curves or
-//! gradients yet, so it shows layout, proportions and colour, not content.
+//! far: rounded rectangles, borders, shadows, clips and text. No icons, curves or
+//! gradients yet.
 //!
 //! Proportions and colours were measured from a public screenshot of Hesiod at 1918 × 1031
 //! (see `docs/hesiod-gui-reference.md`). The layout is responsive the way the original is:
@@ -9,8 +9,11 @@
 //! Every value here is application data for this demo. When the theme system exists (M4)
 //! these colours move into a theme and the widgets read them from there.
 
+use std::sync::Arc;
+
 use astra::render::{Border, BoxShadow, DisplayList};
-use astra::{Color, CornerRadii, Rect, Size, Vec2};
+use astra::text::{FontSystem, LayoutOptions, TextLayout};
+use astra::{Color, CornerRadii, FontFamily, Point, Rect, Size, TextStyle, Vec2};
 
 /// Colours measured from the reference screenshot.
 mod colour {
@@ -35,7 +38,35 @@ mod colour {
     pub const NODE_BODY: Color = Color::from_hex(0x3A3A3A);
     pub const TERRAIN: Color = Color::from_hex(0x8A8F6A);
     pub const WATER: Color = Color::from_hex(0x2F7DB5);
+    pub const TEXT: Color = Color::from_hex(0xF4F4F5);
+    pub const TITLE: Color = Color::from_hex(0xFFFFFF);
 }
+
+/// Text sizes in logical pixels, measured from the reference: the interface font is
+/// Noto Sans 9 pt (12 px at 96 dpi), the preview list 8 pt, the resolution chips 10 px.
+const FONT: &str = "Noto Sans";
+const TEXT_SIZE: f32 = 12.0;
+const OVERLAY_TEXT_SIZE: f32 = 32.0 / 3.0;
+const CHIP_TEXT_SIZE: f32 = 10.0;
+
+/// Menu titles and where their text starts, measured from the reference.
+const MENU: [(&str, f32); 4] = [
+    ("File", 40.0),
+    ("Project", 74.0),
+    ("Graph", 129.3),
+    ("View", 179.0),
+];
+/// Baseline of the menu titles.
+const MENU_BASELINE: f32 = 17.0;
+const PREVIEW_LAYERS: [&str; 6] = [
+    "texture",
+    "elevation",
+    "normal map",
+    "path",
+    "cloud",
+    "water_depth",
+];
+const RESOLUTIONS: [&str; 4] = ["512", "1k", "2k", "4k"];
 
 const MENU_HEIGHT: f32 = 30.0;
 const LEFT_STRIP: f32 = 30.0;
@@ -44,8 +75,91 @@ const NODE_PANEL: f32 = 193.0;
 const STATUS_HEIGHT: f32 = 26.0;
 const VIEWER_HEADER: f32 = 20.0;
 
-/// Paints the mock-up into `list` for a window of `size` logical pixels.
-pub fn paint(list: &mut DisplayList, size: Size) {
+/// The label and value of one property row; either may be absent.
+type RowText = (Option<Arc<TextLayout>>, Option<Arc<TextLayout>>);
+
+/// Text laid out once, at startup. Painting only records it.
+pub struct Shell {
+    menu: Vec<(Point, Arc<TextLayout>, f32)>,
+    node_title: Arc<TextLayout>,
+    section_titles: Vec<Arc<TextLayout>>,
+    /// Label and value of every property row, in [`SECTIONS`] order.
+    rows: Vec<RowText>,
+    preview_title: Arc<TextLayout>,
+    preview_layers: Vec<Arc<TextLayout>>,
+    resolutions: Vec<Arc<TextLayout>>,
+}
+
+impl Shell {
+    /// Lays out the mock-up's text with `fonts`, which must know Noto Sans.
+    pub fn new(fonts: &mut FontSystem) -> Self {
+        let mut text = |s: &str, size: f32| {
+            Arc::new(fonts.layout(
+                s,
+                &TextStyle::new(FontFamily::named(FONT), size),
+                LayoutOptions::default(),
+            ))
+        };
+        let menu = MENU
+            .iter()
+            .map(|&(title, x)| {
+                let layout = text(title, TEXT_SIZE);
+                let origin = Point::new(x, MENU_BASELINE - layout.first_baseline());
+                // The mnemonic underline spans the first letter's advance.
+                let xs: Vec<f32> = layout
+                    .glyph_runs()
+                    .flat_map(|r| r.glyphs().map(|g| g.x).collect::<Vec<_>>())
+                    .take(2)
+                    .collect();
+                let underline = match xs[..] {
+                    [a, b, ..] => b - a,
+                    _ => 6.0,
+                };
+                (origin, layout, underline)
+            })
+            .collect();
+        let rows = SECTIONS
+            .iter()
+            .flat_map(|rows| rows.iter())
+            .map(|row| {
+                let label = (!row.label.is_empty()).then(|| text(row.label, TEXT_SIZE));
+                let value = (!row.value.is_empty()).then(|| text(row.value, TEXT_SIZE));
+                (label, value)
+            })
+            .collect();
+        Self {
+            menu,
+            node_title: text("HydraulicStreamLog", TEXT_SIZE),
+            section_titles: SECTION_TITLES.iter().map(|t| text(t, TEXT_SIZE)).collect(),
+            rows,
+            preview_title: text("Preview", OVERLAY_TEXT_SIZE),
+            preview_layers: PREVIEW_LAYERS
+                .iter()
+                .map(|t| text(t, OVERLAY_TEXT_SIZE))
+                .collect(),
+            resolutions: RESOLUTIONS
+                .iter()
+                .map(|t| text(t, CHIP_TEXT_SIZE))
+                .collect(),
+        }
+    }
+
+    /// Paints the mock-up into `list` for a window of `size` logical pixels.
+    pub fn paint(&self, list: &mut DisplayList, size: Size) {
+        paint(self, list, size);
+    }
+}
+
+/// Places `layout` so that its first baseline is at `baseline`.
+fn text_at(list: &mut DisplayList, x: f32, baseline: f32, layout: &Arc<TextLayout>, color: Color) {
+    list.text(
+        Point::new(x, baseline - layout.first_baseline()),
+        layout,
+        color,
+    );
+}
+
+fn paint(shell: &Shell, list: &mut DisplayList, size: Size) {
     list.fill_rect(
         Rect::from_xywh(0.0, 0.0, size.width, size.height),
         colour::SURFACE,
@@ -57,10 +171,31 @@ pub fn paint(list: &mut DisplayList, size: Size) {
     let viewer = Rect::new(LEFT_STRIP, MENU_HEIGHT, right_x - 2.0, node_top);
     let nodes = Rect::new(LEFT_STRIP, node_top + 1.0, right_x - 2.0, bottom);
 
+    menu_bar(shell, list, size.width);
     side_tab(list);
-    viewer_panel(list, viewer);
-    node_panel(list, nodes);
-    properties_panel(list, Rect::new(right_x, MENU_HEIGHT, size.width, bottom));
+    viewer_panel(shell, list, viewer);
+    node_panel(shell, list, nodes);
+    properties_panel(
+        shell,
+        list,
+        Rect::new(right_x, MENU_HEIGHT, size.width, bottom),
+    );
+}
+
+fn menu_bar(shell: &Shell, list: &mut DisplayList, width: f32) {
+    // Two rules under the menu row: the menu bar's own and the top of the panel area.
+    list.fill_rect(Rect::from_xywh(1.0, 26.0, width - 5.0, 1.0), colour::BORDER);
+    list.fill_rect(
+        Rect::from_xywh(5.0, 29.0, width - 11.0, 1.0),
+        colour::BORDER,
+    );
+    for (origin, layout, underline) in &shell.menu {
+        list.text(*origin, layout, colour::TEXT);
+        list.fill_rect(
+            Rect::from_xywh(origin.x + 1.0, MENU_BASELINE + 2.0, underline.round(), 1.0),
+            colour::TEXT,
+        );
+    }
 }
 
 fn side_tab(list: &mut DisplayList) {
@@ -76,7 +211,7 @@ fn side_tab(list: &mut DisplayList) {
     );
 }
 
-fn viewer_panel(list: &mut DisplayList, viewer: Rect) {
+fn viewer_panel(shell: &Shell, list: &mut DisplayList, viewer: Rect) {
     list.push_clip(viewer);
     list.fill_rect(viewer, colour::VIEWER);
     let header = Rect::from_xywh(viewer.x(), viewer.y(), viewer.width(), VIEWER_HEADER);
@@ -115,18 +250,23 @@ fn viewer_panel(list: &mut DisplayList, viewer: Rect) {
     // Preview layer panel, anchored to the bottom-right of the viewer.
     let panel = Rect::from_xywh(viewer.max.x - 218.0, viewer.max.y - 233.0, 210.0, 225.0);
     list.fill_rounded_rect(panel, 4.0, colour::OVERLAY);
-    for row in 0..6 {
+    text_at(
+        list,
+        panel.x() + 37.0,
+        panel.y() + 23.0,
+        &shell.preview_title,
+        colour::TEXT,
+    );
+    for (row, layer) in shell.preview_layers.iter().enumerate() {
         let y = panel.y() + 37.0 + row as f32 * 31.0;
-        list.fill_rounded_rect(
-            Rect::from_xywh(panel.x() + 58.0, y, 144.0, 22.0),
-            3.0,
-            colour::OVERLAY_ROW,
-        );
+        let field = Rect::from_xywh(panel.x() + 58.0, y, 144.0, 22.0);
+        list.fill_rounded_rect(field, 3.0, colour::OVERLAY_ROW);
+        text_at(list, field.x() + 5.0, y + 15.0, layer, colour::TEXT);
     }
     list.pop_clip();
 }
 
-fn node_panel(list: &mut DisplayList, panel: Rect) {
+fn node_panel(shell: &Shell, list: &mut DisplayList, panel: Rect) {
     list.push_clip(panel);
 
     // Tool rail.
@@ -196,36 +336,74 @@ fn node_panel(list: &mut DisplayList, panel: Rect) {
     }
 
     // Resolution chips, bottom-right; the last one is the active choice.
-    for i in 0..4 {
+    for (i, label) in shell.resolutions.iter().enumerate() {
         let chip = Rect::from_xywh(
             panel.max.x - 140.0 + i as f32 * 35.5,
             panel.max.y - 20.0,
             31.0,
             19.0,
         );
-        let border = (i == 3).then_some(Border::new(1.0, colour::ACCENT));
+        let active = i == 3;
+        let border = active.then_some(Border::new(1.0, colour::ACCENT));
         list.rounded_rect(chip, 3.0, colour::CHIP, border);
+        let x = chip.center().x - label.size().width / 2.0;
+        let color = if active { colour::ACCENT } else { colour::TEXT };
+        text_at(list, x, chip.y() + 12.0, label, color);
     }
     list.pop_clip();
 }
 
-/// Fraction of each slider row that is filled, read off the screenshot.
-const SECTIONS: [&[Row]; 4] = [
-    &[Row::Slider(0.02), Row::Slider(0.0), Row::Slider(1.0)],
-    &[Row::Slider(0.25), Row::Slider(1.0), Row::Slider(0.5)],
-    &[Row::Slider(0.5), Row::Slider(0.0)],
+const SECTION_TITLES: [&str; 4] = [
+    "Core Erosion Controls",
+    "Slope-Based Controls",
+    "Deposition Controls",
+    "Post-Processing",
+];
+
+/// The property rows, as in the reference. Slider fractions were read off the screenshot.
+const SECTIONS: [&[RowSpec]; 4] = [
     &[
-        Row::Combo,
-        Row::Slider(1.0),
-        Row::Button,
-        Row::Slider(0.1),
-        Row::Slider(0.08),
-        Row::Slider(0.0),
-        Row::Range,
-        Row::Gap,
-        Row::Range,
+        RowSpec::slider("Erosion Strength", "0.040", 0.026),
+        RowSpec::slider("Slope Threshold", "0.100", 0.003),
+        RowSpec::slider("Water Saturation Threshold", "1.000", 1.0),
+    ],
+    &[
+        RowSpec::slider("Influence Power", "0.581", 0.25),
+        RowSpec::slider("Influence Scale", "1.000", 1.0),
+        RowSpec::slider("Prefilter Radius", "0.100", 0.5),
+    ],
+    &[
+        RowSpec::slider("Deposition Radius", "0.100", 0.5),
+        RowSpec::slider("Sediment Amount Scale", "0.000", 0.0),
+    ],
+    &[
+        RowSpec::new(Row::Combo, "Mix Method", "replace"),
+        RowSpec::slider("Mix Factor", "1.000", 1.0),
+        RowSpec::new(Row::Button, "Invert Output", ""),
+        RowSpec::slider("Gamma", "1.000", 0.1),
+        RowSpec::slider("Gain", "1.000", 0.08),
+        RowSpec::slider("Smoothing Radius", "0.000", 0.0),
+        RowSpec::new(Row::Range, "Remap Range", ""),
+        RowSpec::new(Row::Gap, "", ""),
+        RowSpec::new(Row::Range, "Saturation Range", ""),
     ],
 ];
+
+struct RowSpec {
+    kind: Row,
+    label: &'static str,
+    value: &'static str,
+}
+
+impl RowSpec {
+    const fn new(kind: Row, label: &'static str, value: &'static str) -> Self {
+        Self { kind, label, value }
+    }
+
+    const fn slider(label: &'static str, value: &'static str, fraction: f32) -> Self {
+        Self::new(Row::Slider(fraction), label, value)
+    }
+}
 
 #[derive(Clone, Copy)]
 enum Row {
@@ -236,11 +414,15 @@ enum Row {
     Gap,
 }
 
-const ROW_HEIGHT: f32 = 24.0;
+const ROW_HEIGHT: f32 = 25.0;
 /// Space a section title takes above its card.
 const SECTION_TITLE: f32 = 38.0;
 /// Padding between a card's border and its first row.
 const CARD_PADDING: f32 = 6.0;
+/// From a row's top to its text baseline.
+const ROW_BASELINE: f32 = 17.0;
+/// From a section title's baseline to the top of its card.
+const TITLE_BASELINE_ABOVE_CARD: f32 = 12.0;
 
 impl Row {
     /// Space above the row and the distance to the next row, measured from the reference:
@@ -256,28 +438,75 @@ impl Row {
     }
 }
 
-fn properties_panel(list: &mut DisplayList, panel: Rect) {
+fn properties_panel(shell: &Shell, list: &mut DisplayList, panel: Rect) {
     list.push_clip(panel);
     let card_x = panel.x() + 11.0;
     let card_w = panel.width() - 26.0;
-    // Below the node header (pin icon and node name).
+    // The node header: pin icon (not drawn yet) and node name.
+    text_at(
+        list,
+        panel.x() + 37.0,
+        panel.y() + 36.0,
+        &shell.node_title,
+        colour::TEXT,
+    );
     let mut y = panel.y() + 36.0;
-    for rows in SECTIONS {
+    let mut texts = shell.rows.iter();
+    for (rows, title) in SECTIONS.iter().zip(&shell.section_titles) {
         y += SECTION_TITLE;
-        let content: f32 = rows.iter().map(|r| r.spacing().0 + r.spacing().1).sum();
+        text_at(
+            list,
+            card_x + 2.0,
+            y - TITLE_BASELINE_ABOVE_CARD,
+            title,
+            colour::TITLE,
+        );
+        let content: f32 = rows
+            .iter()
+            .map(|r| r.kind.spacing().0 + r.kind.spacing().1)
+            .sum();
         let card = Rect::from_xywh(card_x, y, card_w, content + CARD_PADDING);
         list.stroke_rounded_rect(card, 3.0, Border::new(1.0, colour::BORDER));
         let mut row_y = y + CARD_PADDING;
-        for row in rows.iter().copied() {
-            let (margin, pitch) = row.spacing();
+        for row in rows.iter() {
+            let (margin, pitch) = row.kind.spacing();
             row_y += margin;
-            let rect = Rect::from_xywh(card_x + 12.0, row_y, card_w - 24.0, ROW_HEIGHT);
-            paint_row(list, rect, row);
+            let rect = Rect::from_xywh(card_x + 13.0, row_y, card_w - 25.0, ROW_HEIGHT);
+            paint_row(list, rect, row.kind);
+            let (label, value) = texts.next().expect("a layout per row");
+            paint_row_text(list, rect, row.kind, label.as_ref(), value.as_ref());
             row_y += pitch;
         }
         y = card.max.y;
     }
     list.pop_clip();
+}
+
+/// Text positions measured from the reference: labels 10.5 px into the row, values 10 px
+/// from its right end, combo labels flush left, button labels centred.
+fn paint_row_text(
+    list: &mut DisplayList,
+    rect: Rect,
+    row: Row,
+    label: Option<&Arc<TextLayout>>,
+    value: Option<&Arc<TextLayout>>,
+) {
+    let baseline = rect.y() + ROW_BASELINE;
+    if let Some(label) = label {
+        let x = match row {
+            Row::Combo => rect.x(),
+            Row::Button => rect.center().x - label.size().width / 2.0,
+            _ => rect.x() + 10.5,
+        };
+        text_at(list, x, baseline, label, colour::TEXT);
+    }
+    if let Some(value) = value {
+        let x = match row {
+            Row::Combo => combo_rect(rect).x() + 6.5,
+            _ => rect.max.x - 10.0 - value.size().width,
+        };
+        text_at(list, x, baseline, value, colour::TEXT);
+    }
 }
 
 fn paint_row(list: &mut DisplayList, rect: Rect, row: Row) {
@@ -290,26 +519,16 @@ fn paint_row(list: &mut DisplayList, rect: Rect, row: Row) {
                 Some(Border::new(1.0, colour::ROW_EDGE)),
             );
             if fraction > 0.0 {
-                let fill = Rect::from_xywh(
-                    rect.x(),
-                    rect.y(),
-                    (rect.width() * fraction).max(3.0),
-                    rect.height(),
-                );
-                list.push_rounded_clip(rect, 2.0);
-                list.fill_rect(fill, colour::ACCENT);
-                list.pop_clip();
+                // The value fill sits inside the border, with no minimum width.
+                let inner = rect.inflate(-1.0, -1.0);
+                let width = (inner.width() * fraction).round().max(1.0);
+                let fill = Rect::from_xywh(inner.x(), inner.y(), width, inner.height());
+                list.fill_rounded_rect(fill, 1.0, colour::ACCENT);
             }
         }
         Row::Combo => {
-            let combo = Rect::new(
-                rect.x() + rect.width() * 0.5,
-                rect.y(),
-                rect.max.x,
-                rect.max.y,
-            );
             list.rounded_rect(
-                combo,
+                combo_rect(rect),
                 2.0,
                 colour::ROW,
                 Some(Border::new(1.0, colour::ROW_EDGE)),
@@ -325,4 +544,14 @@ fn paint_row(list: &mut DisplayList, rect: Rect, row: Row) {
         }
         Row::Gap => {}
     }
+}
+
+/// The drop-down box of a combo row: the right half of the row.
+fn combo_rect(row: Rect) -> Rect {
+    Rect::new(
+        row.x() - 1.0 + (row.width() + 1.0) * 0.5,
+        row.y(),
+        row.max.x,
+        row.max.y,
+    )
 }
