@@ -134,6 +134,9 @@ version = "0.0.0"
 [[package]]
 name = "astra-layout"
 version = "0.0.0"
+dependencies = [
+ "astra-core",
+]
 
 [[package]]
 name = "astra-nodegraph"
