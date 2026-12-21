@@ -1,0 +1,1132 @@
+use crate::{Edit, Graph, Link, Node, NodeType, Socket};
+use astra_canvas::{Camera, Canvas, Frame, Scene, Selection};
+use astra_core::{Color, CursorIcon, Key, NamedKey, Point, PointerButton, Rect, Vec2};
+use astra_layout::SizeHint;
+use astra_reactive::Signal;
+use astra_render::{Border, BoxShadow, DisplayList};
+use astra_style::{CanvasStyle, GraphStyle, name_color};
+use astra_ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_widgets::{Dialog, Flex, Icon, IconButton, Prop, SearchPalette, TextCache, Tooltip};
+use std::{cell::Cell, rc::Rc};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pin {
+    socket: Socket,
+    input: bool,
+}
+impl Pin {
+    fn pair(self, other: Self) -> Option<Link> {
+        if self.input == other.input {
+            return None;
+        }
+        let (source, target) = if self.input {
+            (other, self)
+        } else {
+            (self, other)
+        };
+        Some(Link {
+            from: source.socket,
+            to: target.socket,
+        })
+    }
+    fn position(self, n: &Node, r: Rect, header: f32) -> Point {
+        let count = if self.input {
+            n.inputs.len()
+        } else {
+            n.outputs.len()
+        };
+        let fraction = (self.socket.port + 1) as f32 / (count + 1) as f32;
+        let h = header.min(r.height());
+        Point::new(
+            if self.input { r.x() } else { r.max.x },
+            r.y() + h + (r.height() - h) * fraction,
+        )
+    }
+    fn all(node: &Node) -> impl Iterator<Item = Self> + '_ {
+        [true, false].into_iter().flat_map(move |input| {
+            let count = if input {
+                node.inputs.len()
+            } else {
+                node.outputs.len()
+            };
+            (0..count).map(move |port| Self {
+                socket: Socket {
+                    node: node.id,
+                    port,
+                },
+                input,
+            })
+        })
+    }
+    fn color(self, node: &Node) -> Color {
+        let ports = if self.input {
+            &node.inputs
+        } else {
+            &node.outputs
+        };
+        name_color(&ports[self.socket.port].kind)
+    }
+}
+#[derive(Clone, Copy, Default)]
+struct Wiring {
+    start: Option<(Pin, Point)>,
+    hover: Option<Pin>,
+    over: Option<Link>,
+    selected: Option<Link>,
+    persistent: bool,
+}
+type Preview = Box<dyn FnMut(&mut DisplayList, &Node, Rect)>;
+type Handler = Rc<dyn Fn(Edit)>;
+
+struct Renderer {
+    labels: Vec<TextCache>,
+    captions: Vec<TextCache>,
+    wires: Vec<usize>,
+    preview: Preview,
+    wiring: Rc<Cell<Wiring>>,
+    straight: Signal<bool>,
+}
+struct Route {
+    a: Point,
+    b: Point,
+    bend: Option<Vec2>,
+    width: f32,
+}
+impl Route {
+    fn new(a: Point, b: Point, z: f32, s: &GraphStyle, straight: bool) -> Self {
+        let reach = ((b.x - a.x).abs() * 0.5).max(s.reach * z);
+        Self {
+            a,
+            b,
+            bend: (!straight && z >= s.shadow_zoom).then_some(Vec2::new(reach, 0.)),
+            width: (s.strokes[1] * z).max(s.strokes[0] * 0.5),
+        }
+    }
+    fn draw(&self, list: &mut DisplayList, color: Color, extra: f32) {
+        if let Some(dx) = self.bend {
+            list.cubic(
+                self.a,
+                self.a + dx,
+                self.b - dx,
+                self.b,
+                self.width + extra,
+                color,
+            );
+        } else {
+            list.line(self.a, self.b, self.width + extra, color);
+        }
+    }
+    fn distance(&self, p: Point) -> f32 {
+        let segment = |(a, b): (Point, Point)| {
+            let v = b - a;
+            let w = p - a;
+            let t =
+                ((v.x * w.x + v.y * w.y) / (v.x * v.x + v.y * v.y).max(f32::EPSILON)).clamp(0., 1.);
+            let d = p - (a + v * t);
+            d.x.hypot(d.y)
+        };
+        if let Some(dx) = self.bend {
+            DisplayList::cubic_segments(self.a, self.a + dx, self.b - dx, self.b)
+                .map(segment)
+                .fold(f32::INFINITY, f32::min)
+        } else {
+            segment((self.a, self.b))
+        }
+    }
+}
+
+impl Renderer {
+    fn paint(&mut self, cx: &mut PaintCx<'_>, graph: &Graph, frame: &Frame<'_>) {
+        let mut s = GraphStyle::resolve(&cx.styles());
+        let z = frame.camera.zoom();
+        s.title.size = (s.title.size * z).max(s.min_title);
+        self.captions
+            .resize_with(graph.groups.len(), TextCache::default);
+        for (group, cache) in graph.groups.iter().zip(&mut self.captions) {
+            let bounds = group
+                .members
+                .iter()
+                .map(|&id| {
+                    let r = graph.node(id).unwrap().rect;
+                    if frame.selected.contains(&id) {
+                        r.translate(frame.delta)
+                    } else {
+                        r
+                    }
+                })
+                .reduce(Rect::union)
+                .unwrap();
+            let rect = GraphStyle::group_frame(bounds);
+            let p = frame.camera.project(frame.viewport, rect.min);
+            let card = Rect::from_xywh(p.x, p.y, rect.width() * z, rect.height() * z);
+            if !card.overlaps(frame.viewport) {
+                continue;
+            }
+            let color = name_color(&group.title);
+            cx.list().rounded_rect(
+                card,
+                s.radius * z * 2.,
+                color.with_alpha(0.12),
+                Some(Border::new(s.strokes[0] * z, color)),
+            );
+            if z >= s.detail_zoom {
+                let text = cache.get_elided(
+                    cx.fonts(),
+                    &group.title,
+                    &s.title,
+                    (card.width() - 4. * s.inset * z).max(0.),
+                );
+                cx.list()
+                    .text(p + Vec2::new(s.inset * 2., s.inset) * z, &text, s.text);
+            }
+        }
+        let wiring = self.wiring.get();
+        let straight = self.straight.get();
+        let header = s.header * z;
+        let position = |pin: Pin| {
+            let n = graph.node(pin.socket.node)?;
+            let ports = if pin.input { &n.inputs } else { &n.outputs };
+            ports.get(pin.socket.port)?;
+            Some(pin.position(n, frame.rect(n.id, n.rect), header))
+        };
+        let margin = s.reach * z + s.port;
+        graph.wires.query(
+            frame.camera.visible(frame.viewport.inflate(margin, margin)),
+            &mut self.wires,
+        );
+        if frame.delta != Vec2::ZERO {
+            for id in frame.selected {
+                if let Some(links) = graph.incident.get(id) {
+                    self.wires.extend_from_slice(links);
+                }
+            }
+            self.wires.sort_unstable();
+            self.wires.dedup();
+        }
+        for &i in &self.wires {
+            let Link { from, to } = graph.links[i];
+            let output = Pin {
+                socket: from,
+                input: false,
+            };
+            let input = Pin {
+                socket: to,
+                input: true,
+            };
+            let selected = wiring.selected == Some(graph.links[i]);
+            let active = selected || wiring.over == Some(graph.links[i]);
+            let color = if active || wiring.hover == Some(input) || wiring.hover == Some(output) {
+                s.accent
+            } else {
+                output
+                    .color(graph.node(from.node).unwrap())
+                    .mix(s.text, 0.25)
+            };
+            let route = Route::new(
+                position(output).unwrap(),
+                position(input).unwrap(),
+                z,
+                &s,
+                straight,
+            );
+            if active {
+                route.draw(
+                    cx.list(),
+                    color.with_alpha(if selected { 0.24 } else { 0.13 }),
+                    s.link_emphasis[1],
+                );
+            }
+            route.draw(
+                cx.list(),
+                color,
+                if active { s.link_emphasis[0] } else { 0. },
+            );
+        }
+        self.labels
+            .resize_with(frame.visible.len(), TextCache::default);
+        for (row, &i) in frame.visible.iter().enumerate() {
+            if i >= graph.nodes.len() {
+                let note = &graph.comments[i - graph.nodes.len()];
+                let rect = frame.rect(note.id, note.rect);
+                let border = if frame.selected.contains(&note.id) {
+                    s.accent
+                } else {
+                    s.border
+                };
+                let fill = if frame.hovered == Some(note.id) {
+                    s.hover
+                } else {
+                    s.surface
+                };
+                cx.list().rounded_rect(
+                    rect,
+                    s.radius * z,
+                    fill.mix(s.accent, 0.14).with_alpha(0.96),
+                    Some(Border::new(s.strokes[0] * z, border)),
+                );
+                if z >= s.detail_zoom {
+                    let inner = rect.inflate(-s.inset * z, -s.inset * z);
+                    if !inner.is_empty() {
+                        let text = self.labels[row].get_wrapped(
+                            cx.fonts(),
+                            &note.text,
+                            &s.title,
+                            Some(inner.width()),
+                        );
+                        cx.list().push_clip(inner);
+                        cx.list().text(inner.min, &text, s.text);
+                        cx.list().pop_clip();
+                    }
+                }
+                continue;
+            }
+            let n = &graph.nodes[i];
+            let r = frame.rect(n.id, n.rect);
+            let selected = frame.selected.contains(&n.id);
+            let hover = frame.hovered == Some(n.id);
+            let radius = s.radius * z;
+            let inset = s.inset * z;
+            let body = if hover { s.hover } else { s.surface };
+            let list = cx.list();
+            if z >= s.shadow_zoom {
+                list.box_shadow(
+                    r,
+                    radius,
+                    BoxShadow {
+                        offset: Vec2::new(0., inset * 0.6),
+                        blur: if hover || selected {
+                            radius * 2.
+                        } else {
+                            radius
+                        },
+                        spread: 0.,
+                        color: s.shadow,
+                    },
+                );
+            }
+            if selected {
+                let glow = s.strokes[1] * z;
+                list.stroke_rounded_rect(
+                    r.inflate(glow, glow),
+                    radius + glow,
+                    Border::new(glow * 1.5, s.accent.with_alpha(0.3)),
+                );
+            }
+            let stroke = if selected {
+                s.accent
+            } else if hover {
+                s.text
+            } else {
+                s.border
+            };
+            let category = name_color(&n.category);
+            list.rounded_rect(
+                r,
+                radius,
+                if z < s.detail_zoom {
+                    body.mix(category, 0.26)
+                } else {
+                    body
+                },
+                Some(Border::new(
+                    s.strokes[usize::from(selected || hover)] * z,
+                    stroke,
+                )),
+            );
+            if z >= s.detail_zoom && r.height() >= header && r.width() > inset * 4. {
+                let y = r.y() + header / 2.;
+                list.fill_rounded_rect(
+                    Rect::from_xywh(r.x() + inset * 1.5, y - inset / 2., inset, inset),
+                    inset / 2.,
+                    category,
+                );
+                let text = self.labels[row].get_elided(
+                    cx.fonts(),
+                    &n.title,
+                    &s.title,
+                    (r.width() - 4.5 * inset).max(0.),
+                );
+                let at = Point::new(r.x() + 3.5 * inset, (y - text.size().height / 2.).round());
+                cx.list().text(at, &text, s.text);
+                let area = Rect::new(
+                    r.x() + inset,
+                    r.y() + header,
+                    r.max.x - inset,
+                    r.max.y - inset,
+                );
+                if !area.is_empty() {
+                    let list = cx.list();
+                    list.fill_rounded_rect(area, radius * 0.65, s.preview);
+                    list.push_rounded_clip(area, radius * 0.65);
+                    (self.preview)(list, n, area);
+                    list.pop_clip();
+                }
+            }
+            for pin in Pin::all(n) {
+                let p = pin.position(n, r, header);
+                let active = wiring.hover == Some(pin)
+                    || wiring.start.is_some_and(|(start, _)| start == pin);
+                let rad = s.port * z * if active { 1.35 } else { 1. };
+                let color = if active { s.accent } else { pin.color(n) };
+                cx.list().rounded_rect(
+                    Rect::from_xywh(p.x - rad, p.y - rad, rad * 2., rad * 2.),
+                    rad,
+                    color,
+                    Some(Border::new(s.strokes[0] * z, body)),
+                );
+            }
+        }
+        if let Some((start, end)) = wiring.start
+            && let Some(a) = position(start)
+        {
+            let mut b = end;
+            if let Some(target) = wiring.hover
+                && let Some(link) = start.pair(target)
+                && graph.compatible(link)
+                && let Some(point) = position(target)
+            {
+                b = point;
+            }
+            let (a, b) = if start.input { (b, a) } else { (a, b) };
+            Route::new(a, b, z, &s, straight).draw(cx.list(), s.accent, 0.);
+        }
+    }
+}
+
+/// Scene editor over an application-owned graph snapshot. Drag either end of a
+/// proposed connection to the opposite port. Right-click an input to disconnect.
+pub struct GraphEditor {
+    graph: Signal<Rc<Graph>>,
+    canvas: Canvas<Graph>,
+    camera: Signal<Option<Camera>>,
+    selection: Signal<Selection>,
+    wiring: Rc<Cell<Wiring>>,
+    straight: Signal<bool>,
+    candidates: Vec<usize>,
+    handler: Handler,
+    types: Rc<Vec<NodeType>>,
+    nested: bool,
+    center: Rc<Cell<Point>>,
+    toolbar: Rect,
+    disabled: Prop<bool>,
+    can_undo: Prop<bool>,
+    can_redo: Prop<bool>,
+}
+impl GraphEditor {
+    /// Bind an editor. The preview callback paints inside each visible node's body.
+    pub fn new(
+        graph: Signal<Rc<Graph>>,
+        camera: Signal<Option<Camera>>,
+        selection: Signal<Selection>,
+        preview: impl FnMut(&mut DisplayList, &Node, Rect) + 'static,
+        handler: impl Fn(Edit) + 'static,
+    ) -> Self {
+        let wiring = Rc::new(Cell::new(Wiring::default()));
+        let straight = astra_reactive::signal(false);
+        let mut painter = Renderer {
+            straight,
+            labels: vec![],
+            captions: vec![],
+            wires: vec![],
+            preview: Box::new(preview),
+            wiring: wiring.clone(),
+        };
+        let handler: Handler = Rc::new(handler);
+        let moved = handler.clone();
+        let canvas = Canvas::new(graph, camera, selection, move |cx, g, f| {
+            painter.paint(cx, g, f)
+        })
+        .on_move(move |ids, delta| moved(Edit::Move(ids.clone(), delta)))
+        .named("Node graph");
+        Self {
+            graph,
+            canvas,
+            camera,
+            selection,
+            wiring,
+            straight,
+            candidates: vec![],
+            handler,
+            types: Rc::default(),
+            nested: false,
+            center: Rc::default(),
+            toolbar: Rect::ZERO,
+            disabled: false.into(),
+            can_undo: true.into(),
+            can_redo: true.into(),
+        }
+    }
+    /// Category and name pairs to offer on right click, double click or Insert.
+    #[must_use]
+    pub fn picker(mut self, types: Vec<(String, String)>) -> Self {
+        self.types = Rc::new(
+            types
+                .into_iter()
+                .map(|(category, title)| NodeType {
+                    category,
+                    title,
+                    inputs: vec![],
+                    outputs: vec![],
+                })
+                .collect(),
+        );
+        self.nested = false;
+        self
+    }
+    /// Offer a hierarchical picker and filter by compatible sockets on a link drop.
+    #[must_use]
+    pub fn node_types(mut self, types: Vec<NodeType>) -> Self {
+        self.types = Rc::new(types);
+        self.nested = true;
+        self
+    }
+    /// Disable the graph and its toolbar.
+    #[must_use]
+    pub fn disabled(mut self, disabled: impl Into<Prop<bool>>) -> Self {
+        self.disabled = disabled.into();
+        self.canvas = self.canvas.disabled(self.disabled.clone());
+        self
+    }
+    /// Follow the application's undo and redo stacks when enabling commands.
+    #[must_use]
+    pub fn history(mut self, undo: impl Into<Prop<bool>>, redo: impl Into<Prop<bool>>) -> Self {
+        self.can_undo = undo.into();
+        self.can_redo = redo.into();
+        self
+    }
+    /// Overlay common commands on the right edge of the canvas.
+    pub fn with_toolbar(self) -> Element {
+        let mut buttons = Vec::new();
+        let disabled = self.disabled.clone();
+        if !self.types.is_empty() {
+            let nested = self.nested;
+            let (types, handler, at) = (
+                self.types.clone(),
+                self.handler.clone(),
+                self.center.clone(),
+            );
+            buttons.push(
+                Tooltip::new("Add node  ·  Insert").with(
+                    IconButton::with_context(Icon::PLUS, "Add node", move |cx| {
+                        Self::pick(cx, &types, nested, handler.clone(), at.get(), None)
+                    })
+                    .disabled(disabled.clone()),
+                ),
+            );
+        }
+        let camera = self.camera;
+        buttons.push(
+            Tooltip::new("Fit graph  ·  F").with(
+                IconButton::new(Icon::MAXIMIZE, "Fit graph", move || camera.set(None))
+                    .disabled(disabled.clone()),
+            ),
+        );
+        let straight = self.straight;
+        buttons.push(
+            Tooltip::new("Straight links  ·  L").with(
+                IconButton::new(Icon::GRAPH, "Straight links", move || {
+                    straight.update(|on| *on = !*on)
+                })
+                .selected(straight)
+                .disabled(disabled.clone()),
+            ),
+        );
+        let handler = self.handler.clone();
+        let graph = self.graph;
+        let selection = self.selection;
+        let cannot_group = disabled.clone();
+        buttons.push(
+            Tooltip::new("Group selected nodes").with(
+                IconButton::with_context(Icon::RESTORE, "Group selected nodes", move |cx| {
+                    Self::group(cx, selection.get_untracked(), handler.clone());
+                })
+                .disabled(astra_reactive::memo(move || {
+                    cannot_group.get()
+                        || graph.with(|g| {
+                            selection.with(|ids| {
+                                ids.iter()
+                                    .filter(|id| g.node(**id).is_some())
+                                    .take(2)
+                                    .count()
+                                    < 2
+                            })
+                        })
+                })),
+            ),
+        );
+        let handler = self.handler.clone();
+        let at = self.center.clone();
+        buttons.push(
+            Tooltip::new("Add comment  ·  C").with(
+                IconButton::with_context(Icon::CHAT, "Add comment", move |cx| {
+                    Self::comment(cx, at.get(), None, handler.clone());
+                })
+                .disabled(disabled.clone()),
+            ),
+        );
+        for (name, icon, command, available) in [
+            (
+                "Undo graph edit",
+                Icon::UNDO,
+                Edit::Undo,
+                self.can_undo.clone(),
+            ),
+            (
+                "Redo graph edit",
+                Icon::REDO,
+                Edit::Redo,
+                self.can_redo.clone(),
+            ),
+        ] {
+            let disabled = disabled.clone();
+            let handler = self.handler.clone();
+            buttons.push(Tooltip::new(name).with(
+                IconButton::new(icon, name, move || handler(command.clone())).disabled(
+                    astra_reactive::memo(move || disabled.get() || !available.get()),
+                ),
+            ));
+        }
+        Element::new(self)
+            .child(Flex::column().with(buttons))
+            .clip(true)
+    }
+    fn group(cx: &mut EventCx<'_>, ids: Selection, handler: Handler) {
+        if ids.len() < 2 {
+            return;
+        }
+        Dialog::prompt(cx, "Group selected nodes", "Group".into(), move |name| {
+            if !name.trim().is_empty() {
+                handler(Edit::Group(ids.clone(), name.trim().into()));
+            }
+        });
+    }
+    fn comment(
+        cx: &mut EventCx<'_>,
+        at: Point,
+        existing: Option<&crate::Comment>,
+        handler: Handler,
+    ) {
+        let id = existing.map(|c| c.id);
+        let value = existing.map(|c| c.text.clone()).unwrap_or_default();
+        Dialog::prompt(
+            cx,
+            if id.is_some() {
+                "Edit comment"
+            } else {
+                "Add comment"
+            },
+            value,
+            move |value| {
+                let text = value.trim().to_owned();
+                if !text.is_empty() {
+                    handler(if let Some(id) = id {
+                        Edit::SetComment(id, text)
+                    } else {
+                        Edit::Comment(at, text)
+                    });
+                }
+            },
+        );
+    }
+    fn pick(
+        cx: &mut EventCx<'_>,
+        types: &[NodeType],
+        nested: bool,
+        handler: Handler,
+        at: Point,
+        source: Option<(Pin, &crate::Port)>,
+    ) {
+        let mut items = Vec::new();
+        let mut edits = Vec::new();
+        for (kind, t) in types.iter().enumerate() {
+            let edit = if let Some((pin, required)) = source {
+                let ports = if pin.input { &t.outputs } else { &t.inputs };
+                let Some(port) = ports.iter().position(|p| p == required) else {
+                    continue;
+                };
+                Edit::AddConnected {
+                    kind,
+                    at,
+                    socket: pin.socket,
+                    input: pin.input,
+                    port,
+                }
+            } else {
+                Edit::Add(kind, at)
+            };
+            items.push((t.category.clone(), t.title.clone()));
+            edits.push(edit);
+        }
+        if items.is_empty() {
+            return;
+        }
+        let choose = move |i: usize| handler(edits[i].clone());
+        if nested {
+            SearchPalette::open_tree(
+                cx,
+                if source.is_some() {
+                    "Connect node"
+                } else {
+                    "Add node"
+                },
+                items,
+                choose,
+            );
+        } else {
+            SearchPalette::open_titled(cx, "Add node", items, choose);
+        }
+    }
+    fn finish_link(&mut self, cx: &mut EventCx<'_>, pin: Pin, pos: Point, persistent: bool) {
+        self.wiring.set(Wiring::default());
+        cx.request_paint();
+        cx.set_cursor(CursorIcon::Default);
+        if !cx.rect().contains(pos) || self.toolbar.contains(pos) {
+            return;
+        }
+        let graph = self.graph.get_untracked();
+        let Some(n) = graph.node(pin.socket.node) else {
+            return;
+        };
+        let ports = if pin.input { &n.inputs } else { &n.outputs };
+        let Some(port) = ports.get(pin.socket.port) else {
+            return;
+        };
+        if let Some(other) = self.pin_at(cx, pos) {
+            if let Some(link) = pin.pair(other)
+                && graph.compatible(link)
+            {
+                (self.handler)(Edit::Connect(link));
+            }
+            if persistent {
+                self.wiring.set(Wiring {
+                    start: Some((pin, pos)),
+                    hover: Some(other),
+                    persistent: true,
+                    ..Default::default()
+                });
+                cx.set_cursor(CursorIcon::Crosshair);
+            }
+        } else if self.nested {
+            let at = self
+                .canvas
+                .view(cx.rect(), CanvasStyle::resolve(&cx.styles()))
+                .world(cx.rect(), pos);
+            if graph.index.hit(at).is_none() && self.link_at(cx, pos).is_none() {
+                Self::pick(
+                    cx,
+                    &self.types,
+                    true,
+                    self.handler.clone(),
+                    at,
+                    Some((pin, port)),
+                );
+            }
+        }
+    }
+    fn link_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<Link> {
+        let styles = cx.styles();
+        let cam = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
+        let world = cam.world(cx.rect(), pos);
+        let graph = self.graph.get_untracked();
+        if graph.index.hit(world).is_some() {
+            return None;
+        }
+        let s = GraphStyle::resolve(&styles);
+        let z = cam.zoom();
+        let margin = s.reach * z + s.link_hit + s.strokes[1] * z;
+        graph.wires.query(
+            Rect::from_xywh(
+                world.x - margin / z,
+                world.y - margin / z,
+                margin * 2. / z,
+                margin * 2. / z,
+            ),
+            &mut self.candidates,
+        );
+        let straight = self.straight.get_untracked();
+        let project = |socket: Socket, input| {
+            let n = graph.node(socket.node).unwrap();
+            cam.project(
+                cx.rect(),
+                Pin { socket, input }.position(n, n.rect, s.header),
+            )
+        };
+        let mut best = None;
+        let mut nearest = f32::INFINITY;
+        for &i in self.candidates.iter().rev() {
+            let l = graph.links[i];
+            let route = Route::new(project(l.from, false), project(l.to, true), z, &s, straight);
+            let distance = route.distance(pos);
+            if distance < nearest && distance <= s.link_hit + route.width * 0.5 {
+                nearest = distance;
+                best = Some(l);
+            }
+        }
+        best
+    }
+    fn pin_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<Pin> {
+        let styles = cx.styles();
+        let cam = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
+        let point = cam.world(cx.rect(), pos);
+        let s = GraphStyle::resolve(&styles);
+        let radius = (s.hit / cam.zoom()).max(s.port);
+        let graph = self.graph.get_untracked();
+        graph.index().query(
+            Rect::from_xywh(point.x - radius, point.y - radius, 2. * radius, 2. * radius),
+            &mut self.candidates,
+        );
+        let mut best = None;
+        let mut distance = radius;
+        for &i in self.candidates.iter().rev() {
+            let Some(node) = graph.nodes.get(i) else {
+                if graph.index.items()[i].1.contains(point) {
+                    break;
+                }
+                continue;
+            };
+            for pin in Pin::all(node) {
+                let v = pin.position(node, node.rect, s.header) - point;
+                let d = v.x.hypot(v.y);
+                if d < distance {
+                    distance = d;
+                    best = Some(pin);
+                }
+            }
+            if best.is_some() || node.rect.contains(point) {
+                break;
+            }
+        }
+        best
+    }
+}
+
+impl Widget for GraphEditor {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
+        self.canvas.measure(cx)
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let Some(controls) = cx.child_hints().first() else {
+            return;
+        };
+        let m = GraphStyle::resolve(&cx.styles()).toolbar_margin;
+        let size = controls.preferred();
+        let r = cx.rect();
+        self.toolbar = if r.height() > size.height + 2. * m && r.width() > 3. * size.width {
+            Rect::from_xywh(r.max.x - size.width - m, r.y() + m, size.width, size.height)
+        } else {
+            Rect::ZERO
+        };
+        self.canvas.set_horizontal_margin(self.toolbar.width());
+        cx.place_child(0, self.toolbar);
+    }
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        let styles = cx.styles();
+        if self.disabled.get() {
+            self.wiring.set(Wiring::default())
+        }
+        self.center.set(
+            self.canvas
+                .view(cx.rect(), CanvasStyle::resolve(&styles))
+                .center,
+        );
+        self.canvas.paint(cx);
+        if !self.toolbar.is_empty() {
+            let s = GraphStyle::resolve(&styles);
+            cx.list().rounded_rect(
+                self.toolbar,
+                s.radius,
+                s.surface,
+                Some(Border::new(styles.theme.metrics.border_width, s.border)),
+            );
+        }
+    }
+    fn event(&mut self, cx: &mut EventCx<'_>, e: &Event) -> Propagation {
+        if !self.accepts_focus() {
+            self.wiring.set(Wiring::default());
+            return self.canvas.event(cx, e);
+        }
+        if self.canvas.dragging() {
+            return self.canvas.event(cx, e);
+        }
+        let mut wiring = self.wiring.get();
+        if matches!(e, Event::WindowFocusLost | Event::FocusOut)
+            || matches!(e,Event::Key(k) if k.pressed && k.key.is(NamedKey::Escape) && (wiring.start.is_some() || wiring.selected.is_some()))
+        {
+            self.wiring.set(Wiring::default());
+            cx.request_paint();
+            if matches!(e, Event::Key(_)) {
+                return Propagation::Stop;
+            }
+        } else if let Some((pin, _)) = wiring.start {
+            match e {
+                Event::PointerMove { position } => {
+                    wiring.start = Some((pin, *position));
+                    wiring.hover = self.pin_at(cx, *position);
+                    self.wiring.set(wiring);
+                    cx.set_cursor(CursorIcon::Crosshair);
+                    cx.request_paint();
+                }
+                Event::PointerUp {
+                    position,
+                    button: PointerButton::Primary,
+                } => {
+                    self.finish_link(cx, pin, *position, wiring.persistent);
+                }
+                Event::PointerDown {
+                    button: PointerButton::Secondary,
+                    ..
+                } => {
+                    self.wiring.set(Wiring::default());
+                    cx.set_cursor(CursorIcon::Default);
+                    cx.request_paint();
+                }
+                Event::Scroll { .. } if wiring.persistent => return self.canvas.event(cx, e),
+                _ => {}
+            }
+            return Propagation::Stop;
+        } else if let Some(pos) = e.position()
+            && self.toolbar.contains(pos)
+        {
+            if wiring.hover.take().is_some() | wiring.over.take().is_some() {
+                self.wiring.set(wiring);
+                cx.request_paint();
+            }
+            return Propagation::Continue;
+        } else {
+            match e {
+                Event::PointerLeave | Event::Scroll { .. } => {
+                    if wiring.hover.take().is_some() | wiring.over.take().is_some() {
+                        self.wiring.set(wiring);
+                        cx.request_paint();
+                    }
+                }
+                Event::PointerMove { position } if !self.canvas.pan_mode() => {
+                    let pin = self.pin_at(cx, *position);
+                    let link = if pin.is_none() {
+                        self.link_at(cx, *position)
+                    } else {
+                        None
+                    };
+                    if wiring.hover != pin || wiring.over != link {
+                        wiring.over = link;
+                        wiring.hover = pin;
+                        self.wiring.set(wiring);
+                        cx.request_paint();
+                    }
+                    let result = self.canvas.event(cx, e);
+                    if pin.is_some() || link.is_some() {
+                        cx.set_cursor(CursorIcon::Crosshair);
+                    }
+                    return result;
+                }
+                Event::PointerDown {
+                    position,
+                    button,
+                    clicks,
+                } if !self.canvas.pan_mode() => {
+                    let graph = self.graph.get_untracked();
+                    if wiring.selected.take().is_some() {
+                        self.wiring.set(wiring);
+                        cx.request_paint();
+                    }
+                    if let Some(pin) = self.pin_at(cx, *position) {
+                        if *button == PointerButton::Secondary && pin.input {
+                            if let Some(&link) = graph.links.iter().find(|l| l.to == pin.socket) {
+                                (self.handler)(Edit::Disconnect(link));
+                            }
+                            return Propagation::Stop;
+                        }
+                        if *button == PointerButton::Primary {
+                            wiring.persistent = cx.modifiers().shift;
+                            wiring.start = Some((pin, *position));
+                            self.wiring.set(wiring);
+                            cx.request_paint();
+                            return Propagation::Stop;
+                        }
+                    }
+                    if matches!(button, PointerButton::Primary | PointerButton::Secondary)
+                        && let Some(link) = self.link_at(cx, *position)
+                    {
+                        if *button == PointerButton::Secondary {
+                            (self.handler)(Edit::Disconnect(link));
+                        } else {
+                            self.selection.set_if_changed(Selection::new());
+                            wiring.selected = Some(link);
+                            self.wiring.set(wiring);
+                            cx.request_paint();
+                        }
+                        return Propagation::Stop;
+                    }
+                    let world = self
+                        .canvas
+                        .view(cx.rect(), CanvasStyle::resolve(&cx.styles()))
+                        .world(cx.rect(), *position);
+                    if *button == PointerButton::Primary
+                        && *clicks == 2
+                        && let Some(id) = graph.index.hit(world)
+                        && let Some(note) = graph.comments.iter().find(|c| c.id == id)
+                    {
+                        Self::comment(cx, world, Some(note), self.handler.clone());
+                        return Propagation::Stop;
+                    }
+                    if graph.index.hit(world).is_none() {
+                        for group in graph.groups.iter().rev() {
+                            let bounds = group
+                                .members
+                                .iter()
+                                .map(|&id| graph.node(id).unwrap().rect)
+                                .reduce(Rect::union)
+                                .unwrap();
+                            if GraphStyle::group_frame(bounds).contains(world)
+                                && world.y < bounds.y()
+                            {
+                                if *button == PointerButton::Secondary {
+                                    (self.handler)(Edit::Ungroup(group.members.clone()));
+                                } else if *button == PointerButton::Primary {
+                                    self.canvas.begin_move(*position, group.members.clone());
+                                } else {
+                                    return self.canvas.event(cx, e);
+                                }
+                                return Propagation::Stop;
+                            }
+                        }
+                    }
+                    if (*button == PointerButton::Secondary
+                        || (*button == PointerButton::Primary && *clicks == 2))
+                        && graph.index().hit(world).is_none()
+                        && !self.types.is_empty()
+                    {
+                        Self::pick(
+                            cx,
+                            &self.types,
+                            self.nested,
+                            self.handler.clone(),
+                            world,
+                            None,
+                        );
+                        return Propagation::Stop;
+                    }
+                }
+                Event::Key(k) if k.pressed => {
+                    let cmd = k.modifiers.command();
+                    if let Some(link) = wiring.selected.take() {
+                        self.wiring.set(wiring);
+                        cx.request_paint();
+                        if matches!(k.key, Key::Named(NamedKey::Delete | NamedKey::Backspace)) {
+                            if !k.repeat && self.graph.with(|g| g.links.contains(&link)) {
+                                (self.handler)(Edit::Disconnect(link));
+                            }
+                            return Propagation::Stop;
+                        }
+                    }
+                    if k.key.is(NamedKey::Insert) && !self.types.is_empty() {
+                        Self::pick(
+                            cx,
+                            &self.types,
+                            self.nested,
+                            self.handler.clone(),
+                            self.center.get(),
+                            None,
+                        );
+                        return Propagation::Stop;
+                    }
+                    if let Key::Character(c) = &k.key {
+                        if !cmd && c.eq_ignore_ascii_case("l") {
+                            if !k.repeat {
+                                self.straight.update(|on| *on = !*on);
+                            }
+                            return Propagation::Stop;
+                        }
+                        if c.eq_ignore_ascii_case("g") && cmd {
+                            let ids = self.selection.get_untracked();
+                            if k.modifiers.shift {
+                                (self.handler)(Edit::Ungroup(ids));
+                            } else {
+                                Self::group(cx, ids, self.handler.clone());
+                            }
+                            return Propagation::Stop;
+                        }
+                        if cmd && c.eq_ignore_ascii_case("c") {
+                            if !k.repeat
+                                && let Some(text) = self
+                                    .graph
+                                    .get_untracked()
+                                    .fragment(&self.selection.get_untracked())
+                                    .clipboard_text()
+                            {
+                                cx.set_clipboard_text(&text);
+                            }
+                            return Propagation::Stop;
+                        }
+                        if (!cmd && c.eq_ignore_ascii_case("c"))
+                            || (cmd && c.eq_ignore_ascii_case("v"))
+                        {
+                            let at = cx
+                                .pointer()
+                                .filter(|p| cx.rect().contains(*p) && !self.toolbar.contains(*p))
+                                .map(|p| {
+                                    self.canvas
+                                        .view(cx.rect(), CanvasStyle::resolve(&cx.styles()))
+                                        .world(cx.rect(), p)
+                                })
+                                .unwrap_or(self.center.get());
+                            if cmd {
+                                if !k.repeat
+                                    && let Some(data) = cx
+                                        .clipboard_text()
+                                        .as_deref()
+                                        .and_then(crate::Fragment::from_clipboard)
+                                {
+                                    (self.handler)(Edit::Paste(data, at));
+                                }
+                            } else {
+                                Self::comment(cx, at, None, self.handler.clone());
+                            }
+                            return Propagation::Stop;
+                        }
+                    }
+                    let edit = match &k.key {
+                        Key::Named(NamedKey::Delete | NamedKey::Backspace) => {
+                            Edit::Delete(self.selection.get_untracked())
+                        }
+                        Key::Character(c) if cmd && c.eq_ignore_ascii_case("d") => {
+                            Edit::Duplicate(self.selection.get_untracked())
+                        }
+                        Key::Character(c) if cmd && c.eq_ignore_ascii_case("z") => {
+                            if k.modifiers.shift {
+                                Edit::Redo
+                            } else {
+                                Edit::Undo
+                            }
+                        }
+                        Key::Character(c) if cmd && c.eq_ignore_ascii_case("y") => Edit::Redo,
+                        _ => return self.canvas.event(cx, e),
+                    };
+                    let enabled = match edit {
+                        Edit::Undo => self.can_undo.get_untracked(),
+                        Edit::Redo => self.can_redo.get_untracked(),
+                        _ => true,
+                    };
+                    if enabled && !k.repeat {
+                        (self.handler)(edit);
+                    }
+                    return Propagation::Stop;
+                }
+                _ => {}
+            }
+        }
+        self.canvas.event(cx, e)
+    }
+    fn accepts_focus(&self) -> bool {
+        self.canvas.accepts_focus()
+    }
+    fn role(&self) -> Role {
+        Role::Canvas
+    }
+    fn label(&self) -> Option<String> {
+        self.canvas.label()
+    }
+    fn value(&self) -> Option<String> {
+        self.canvas.value()
+    }
+}

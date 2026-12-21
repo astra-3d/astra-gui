@@ -1,23 +1,16 @@
-//! The studio: a small terrain tool in Astra's own look. The inspector is made of Astra
-//! widgets editing signals; the map and the graph are drawn by the application and read
-//! the same signals, so both follow every change.
-//!
-//! The graph shows how the terrain is made. It is drawn, not a node editor: that comes
-//! with `astra-nodegraph`.
-
-use std::sync::Arc;
+//! The terrain studio shares its graph and inspector signals with the map.
+mod graph;
 
 use astra::layout::{Extent, SizeHint};
 use astra::reactive::{Signal, memo, signal};
-use astra::render::{Border, BoxShadow, DisplayList};
+use astra::render::{Border, DisplayList};
 use astra::style::{Palette, TextRole, Theme, ThemeKind};
-use astra::text::{FontSystem, LayoutOptions, TextLayout};
 use astra::ui::{ArrangeCx, Element, Widget};
 use astra::widgets::{
     Button, ComboBox, Drawer, Flex, Icon, IconButton, Label, NavItem, Painter, Panel, PanelKind,
     ScrollArea, Section, Side, Slider, TextField, TitleBar, Toggle, Tooltip,
 };
-use astra::{Color, Insets, Point, Rect, Size, Vec2};
+use astra::{Color, Insets, Point, Rect};
 
 use crate::terrain::{Grid, SUMMIT, Shape};
 
@@ -92,6 +85,7 @@ const LIBRARY: [(&str, Settings); 7] = [
 /// The document: everything the inspector edits.
 #[derive(Clone, Copy)]
 struct Document {
+    graph: graph::State,
     name: Signal<String>,
     extent: Signal<f64>,
     relief: Signal<f64>,
@@ -108,6 +102,7 @@ struct Document {
 impl Document {
     fn new((name, s): (&str, Settings)) -> Self {
         Self {
+            graph: graph::State::new(),
             name: signal(name.to_owned()),
             extent: signal(s.extent),
             relief: signal(s.relief),
@@ -164,6 +159,7 @@ impl Document {
 #[derive(Clone, Copy)]
 struct Library {
     maps: Signal<Vec<(String, Settings)>>,
+    graphs: Signal<Vec<graph::Session>>,
     open: Signal<usize>,
 }
 
@@ -176,6 +172,7 @@ impl Library {
                     .map(|&(name, s)| (name.to_owned(), s))
                     .collect(),
             ),
+            graphs: signal(LIBRARY.iter().map(|_| graph::Session::default()).collect()),
             open: signal(0),
         }
     }
@@ -188,6 +185,10 @@ impl Library {
         let kept = (d.name.get_untracked(), d.settings());
         self.maps.update(|maps| maps[from] = kept);
         let (name, settings) = self.maps.with(|maps| maps[index].clone());
+        self.graphs.update(|sessions| {
+            let session = std::mem::take(&mut sessions[index]);
+            sessions[from] = d.graph.switch(session);
+        });
         self.open.set(index);
         d.name.set(name);
         d.load(settings);
@@ -202,8 +203,8 @@ struct Panels {
     inspector: Signal<bool>,
 }
 
-/// The studio window. `fonts` lays out the graph's text in the theme's font.
-pub fn root(fonts: &mut FontSystem, theme: &Theme) -> Element {
+/// The studio window.
+pub fn root(theme: &Theme) -> Element {
     let document = Document::new(LIBRARY[0]);
     let library = Library::new();
     let panels = Panels {
@@ -215,8 +216,28 @@ pub fn root(fonts: &mut FontSystem, theme: &Theme) -> Element {
     Element::new(Panel::new(PanelKind::Base)).child(Element::new(Workspace).children([
         title_bar(document, library, panels),
         Drawer::new(Side::Left, SIDEBAR, panels.sidebar).with(sidebar(document, library)),
-        map(document, ink),
-        Drawer::new(Side::Bottom, GRAPH, panels.graph).with(graph(document, ink, fonts, theme)),
+        astra::widgets::Tabs::with_pages(
+            [
+                ("Contours", map(document, ink)),
+                (
+                    "3D View",
+                    crate::relief::view(
+                        crate::relief::Tools::new(),
+                        move || graph::output(document),
+                        move || {
+                            if document.show_water.get() {
+                                document.water.get() as f32
+                            } else {
+                                0.
+                            }
+                        },
+                        move || document.interval.get() as f32,
+                    ),
+                ),
+            ],
+            signal(0),
+        ),
+        Drawer::new(Side::Bottom, GRAPH, panels.graph).with(graph::editor(document, ink)),
         Drawer::new(Side::Right, INSPECTOR, panels.inspector).with(inspector(document)),
     ]))
 }
@@ -263,6 +284,7 @@ fn title_bar(d: Document, library: Library, panels: Panels) -> Element {
         spacer.into(),
         Tooltip::new("Undo every change to this map").with(Button::new("Reset", move || {
             d.load(LIBRARY[library.open.get_untracked()].1);
+            d.graph.switch(graph::Session::default());
             d.colors.set_if_changed(0);
             d.index_lines.set_if_changed(true);
             d.show_water.set_if_changed(true);
@@ -426,8 +448,17 @@ fn card(list: &mut DisplayList, rect: Rect, ink: &Ink) {
 }
 
 fn map(d: Document, ink: Ink) -> Element {
-    Painter::new(SizeHint::default(), move |list, rect| {
+    let result = memo(move || graph::output(d));
+    let empty = memo(move || {
+        if result.get().is_none() {
+            "Connect a terrain source to a Contour map node".to_string()
+        } else {
+            String::new()
+        }
+    });
+    Element::new(Painter::new(SizeHint::default(), move |list, rect| {
         card(list, rect, &ink);
+        let Some(shape) = result.get() else { return };
         let inner = rect.inflate(-1.0, -1.0);
         list.push_rounded_clip(inner, 11.0);
         let water = if d.show_water.get() {
@@ -443,10 +474,17 @@ fn map(d: Document, ink: Ink) -> Element {
             step: 4.0,
             width: 1.0,
         };
-        draw_contours(list, inner, &d.shape(), &settings, &ink);
+        if !inner.is_empty() {
+            draw_contours(list, inner, &shape, &settings, &ink);
+        }
         list.pop_clip();
-    })
-    .into()
+    }))
+    .child(
+        Flex::column()
+            .cross_align(astra::layout::Align::Center)
+            .main_align(astra::layout::Align::Center)
+            .with([Label::new(empty).role(TextRole::Muted).into()]),
+    )
 }
 
 struct Contours {
@@ -488,180 +526,5 @@ fn draw_contours(list: &mut DisplayList, area: Rect, shape: &Shape, c: &Contours
                 list.line(at(a), at(b), c.width * 2.0, ink.water(0.0));
             }
         });
-    }
-}
-
-/// One node of the drawn graph.
-struct Node {
-    title: Arc<TextLayout>,
-    /// Position as fractions of the free width and height.
-    at: (f32, f32),
-    color: Color,
-    inputs: usize,
-    /// The terrain as it stands after this step.
-    preview: fn(Shape) -> Shape,
-}
-
-const NODE: Size = Size::new(148.0, 112.0);
-const HEADER: f32 = 30.0;
-
-impl Node {
-    fn rect(&self, area: Rect) -> Rect {
-        let free = Size::new(area.width() - NODE.width, area.height() - NODE.height);
-        Rect::from_xywh(
-            (area.min.x + free.width * self.at.0).round(),
-            (area.min.y + free.height * self.at.1).round(),
-            NODE.width,
-            NODE.height,
-        )
-    }
-
-    fn input(&self, area: Rect, index: usize) -> Point {
-        let r = self.rect(area);
-        let gap = 24.0;
-        let first = HEADER + (NODE.height - HEADER - gap * (self.inputs as f32 - 1.0)) / 2.0;
-        Point::new(r.min.x, r.min.y + first + gap * index as f32)
-    }
-
-    fn output(&self, area: Rect) -> Point {
-        let r = self.rect(area);
-        Point::new(r.max.x, r.min.y + HEADER + (NODE.height - HEADER) / 2.0)
-    }
-}
-
-/// Which node feeds which input of which node.
-const LINKS: [(usize, usize, usize); 4] = [(0, 2, 0), (1, 2, 1), (2, 3, 0), (3, 4, 0)];
-
-fn graph(d: Document, ink: Ink, fonts: &mut FontSystem, theme: &Theme) -> Element {
-    let mut node = |title: &str, at, color: u32, inputs, preview: fn(Shape) -> Shape| Node {
-        title: Arc::new(fonts.layout(title, &theme.typography.title, LayoutOptions::default())),
-        at,
-        color: Color::from_hex(color),
-        inputs,
-        preview,
-    };
-    let nodes = [
-        node("Hills", (0.0, 0.0), 0x6FB7D6, 0, |s| Shape {
-            ridges: 0.0,
-            roughness: 0.0,
-            ..s
-        }),
-        node("Ridges", (0.0, 1.0), 0x6FB7D6, 0, |s| Shape {
-            ridges: 1.0,
-            roughness: 0.0,
-            ..s
-        }),
-        node("Blend", (0.333, 0.42), 0xB99AE0, 2, |s| Shape {
-            roughness: 0.0,
-            ..s
-        }),
-        node("Roughen", (0.667, 0.42), 0x8CC084, 1, |s| s),
-        node("Contour map", (1.0, 0.42), 0xEBB04B, 1, |s| s),
-    ];
-    Painter::new(SizeHint::default(), move |list, rect| {
-        // The margin to the map above slides with the drawer.
-        let rect = Rect::new(rect.min.x, rect.min.y + MARGIN, rect.max.x, rect.max.y);
-        card(list, rect, &ink);
-        list.push_rounded_clip(rect.inflate(-1.0, -1.0), 11.0);
-        dots(list, rect, &ink);
-        let area = rect.inflate(-28.0, -22.0);
-        let wire = ink.p.anchors.text_muted.mix(ink.p.anchors.canvas, 0.3);
-        for (from, to, input) in LINKS {
-            let (a, b) = (nodes[from].output(area), nodes[to].input(area, input));
-            let reach = ((b.x - a.x) * 0.5).max(24.0);
-            let (c1, c2) = (Point::new(a.x + reach, a.y), Point::new(b.x - reach, b.y));
-            list.cubic(a, c1, c2, b, 2.0, wire);
-        }
-        let shape = d.shape();
-        for (i, node) in nodes.iter().enumerate() {
-            draw_node(list, node, area, &shape, i == nodes.len() - 1, &ink);
-        }
-        list.pop_clip();
-    })
-    .into()
-}
-
-/// The grid that shows the graph is a canvas.
-fn dots(list: &mut DisplayList, rect: Rect, ink: &Ink) {
-    let color = ink.p.anchors.border.mix(ink.p.anchors.canvas, 0.35);
-    let spacing = 22.0;
-    let mut y = rect.min.y + spacing;
-    while y < rect.max.y {
-        let mut x = rect.min.x + spacing;
-        while x < rect.max.x {
-            list.fill_rounded_rect(Rect::from_xywh(x, y, 2.0, 2.0), 1.0, color);
-            x += spacing;
-        }
-        y += spacing;
-    }
-}
-
-fn draw_node(
-    list: &mut DisplayList,
-    node: &Node,
-    area: Rect,
-    shape: &Shape,
-    selected: bool,
-    ink: &Ink,
-) {
-    let r = node.rect(area);
-    let a = &ink.p.anchors;
-    for (offset, blur, alpha) in [(1.0, 3.0, 0.30), (8.0, 22.0, 0.32)] {
-        list.box_shadow(
-            r,
-            10.0,
-            BoxShadow {
-                offset: Vec2::new(0.0, offset),
-                blur,
-                spread: 0.0,
-                color: Color::BLACK.with_alpha(if ink.dark { alpha } else { alpha * 0.4 }),
-            },
-        );
-    }
-    if selected {
-        list.stroke_rounded_rect(
-            r.inflate(3.0, 3.0),
-            13.0,
-            Border::new(3.0, a.accent.with_alpha(0.28)),
-        );
-    }
-    let outline = if selected { a.accent } else { a.border };
-    list.rounded_rect(r, 10.0, a.surface, Some(Border::new(1.0, outline)));
-    list.fill_rounded_rect(
-        Rect::from_xywh(r.min.x + 12.0, r.min.y + 11.0, 8.0, 8.0),
-        4.0,
-        node.color,
-    );
-    let title_y = r.min.y + ((HEADER - node.title.size().height) / 2.0).floor();
-    list.text(Point::new(r.min.x + 28.0, title_y), &node.title, a.text);
-
-    let preview = Rect::new(
-        r.min.x + 8.0,
-        r.min.y + HEADER,
-        r.max.x - 8.0,
-        r.max.y - 8.0,
-    );
-    list.fill_rounded_rect(preview, 5.0, a.canvas);
-    list.push_rounded_clip(preview, 5.0);
-    let settings = Contours {
-        interval: 240.0,
-        water: 0.0,
-        ramp: true,
-        index: false,
-        step: 3.0,
-        width: 1.0,
-    };
-    draw_contours(list, preview, &(node.preview)(*shape), &settings, ink);
-    list.pop_clip();
-
-    let mut port = |p: Point| {
-        let dot = Rect::from_xywh(p.x - 5.0, p.y - 5.0, 10.0, 10.0);
-        list.rounded_rect(dot, 5.0, node.color, Some(Border::new(2.0, a.surface)));
-    };
-    for i in 0..node.inputs {
-        port(node.input(area, i));
-    }
-    if !selected {
-        port(node.output(area));
     }
 }

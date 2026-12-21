@@ -47,7 +47,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install software Vulkan driver
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
+        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb xauth
       - name: Install toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2
@@ -55,3 +55,7 @@ jobs:
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - name: Test
         run: cargo test --workspace --all-features
+      - name: Open the gallery in a Linux window
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: xvfb-run -a cargo run -p showcase -- --gallery --frames 2

@@ -43,6 +43,13 @@ pub struct BoxShadow {
 /// One drawing command. Commands paint in order: later commands cover earlier ones.
 #[derive(Clone, Debug)]
 pub enum Command {
+    /// An image produced on the UI device, composited in paint order.
+    Layer {
+        /// Full destination before clipping.
+        rect: Rect,
+        /// The retained source of the image.
+        layer: crate::GpuLayer,
+    },
     /// A rounded rectangle with a fill and an optional inside border.
     RoundedRect {
         /// Outer edge of the shape.
@@ -53,6 +60,17 @@ pub enum Command {
         fill: Color,
         /// Optional border along the inside edge.
         border: Option<Border>,
+    },
+    /// Linear interpolation of two straight sRGB colours across a rectangle.
+    Gradient {
+        /// Original extent before clipping.
+        rect: Rect,
+        /// Left or top colour.
+        start: Color,
+        /// Right or bottom colour.
+        end: Color,
+        /// Interpolate along y instead of x.
+        vertical: bool,
     },
     /// A soft shadow of a rounded rectangle. The shape itself is not drawn.
     Shadow {
@@ -100,6 +118,21 @@ impl PartialEq for Command {
     fn eq(&self, other: &Self) -> bool {
         use Command::*;
         match (self, other) {
+            (Layer { rect, layer }, Layer { rect: b, layer: l }) => rect == b && layer == l,
+            (
+                Gradient {
+                    rect,
+                    start,
+                    end,
+                    vertical,
+                },
+                Gradient {
+                    rect: r2,
+                    start: s2,
+                    end: e2,
+                    vertical: v2,
+                },
+            ) => rect == r2 && start == s2 && end == e2 && vertical == v2,
             (
                 RoundedRect {
                     rect,
@@ -222,6 +255,30 @@ impl DisplayList {
         self.commands.extend_from_slice(&other.commands);
     }
 
+    /// Composite a GPU layer at its full size under the current clip.
+    pub fn layer(&mut self, rect: Rect, layer: crate::GpuLayer) {
+        self.push(Command::Layer { rect, layer });
+    }
+
+    /// Fill left to right, linearly interpolating all four sRGB components.
+    pub fn horizontal_gradient(&mut self, rect: Rect, start: Color, end: Color) {
+        self.push(Command::Gradient {
+            rect,
+            start,
+            end,
+            vertical: false,
+        });
+    }
+    /// Fill top to bottom, linearly interpolating all four sRGB components.
+    pub fn vertical_gradient(&mut self, rect: Rect, start: Color, end: Color) {
+        self.push(Command::Gradient {
+            rect,
+            start,
+            end,
+            vertical: true,
+        });
+    }
+
     /// Fills a rectangle with square corners.
     pub fn fill_rect(&mut self, rect: Rect, color: Color) {
         self.rounded_rect(rect, CornerRadii::ZERO, color, None);
@@ -296,12 +353,24 @@ impl DisplayList {
         width: f32,
         color: Color,
     ) {
+        for (a, b) in Self::cubic_segments(from, c1, c2, to) {
+            self.line(a, b, width, color);
+        }
+    }
+
+    /// Line segments used by cubic drawing, also suitable for exact hit testing.
+    pub fn cubic_segments(
+        from: Point,
+        c1: Point,
+        c2: Point,
+        to: Point,
+    ) -> impl Iterator<Item = (Point, Point)> {
         let distance = |a: Point, b: Point| (b.x - a.x).hypot(b.y - a.y);
         let length = distance(from, c1) + distance(c1, c2) + distance(c2, to);
         // About five pixels per segment reads as a smooth curve.
         let segments = (length / 5.0).ceil().clamp(1.0, 128.0) as usize;
         let mut previous = from;
-        for i in 1..=segments {
+        (1..=segments).map(move |i| {
             let t = i as f32 / segments as f32;
             let u = 1.0 - t;
             let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
@@ -309,9 +378,10 @@ impl DisplayList {
                 a * from.x + b * c1.x + c * c2.x + d * to.x,
                 a * from.y + b * c1.y + c * c2.y + d * to.y,
             );
-            self.line(previous, next, width, color);
+            let start = previous;
             previous = next;
-        }
+            (start, next)
+        })
     }
 
     /// Clips later commands to `rect` until [`DisplayList::pop_clip`].

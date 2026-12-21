@@ -223,6 +223,8 @@ pub struct ButtonStyle {
     pub text_color: Color,
     /// Preferred height.
     pub height: f32,
+    /// Preferred minimum width for short action labels.
+    pub min_width: f32,
     /// Horizontal space between the edge and the label.
     pub padding: f32,
 }
@@ -241,8 +243,39 @@ impl ButtonStyle {
                 p.anchors.text
             },
             height: m.button_height,
+            min_width: 0.,
             padding: m.control_padding,
         }
+    }
+
+    /// Keep short dialog actions balanced, including pairs such as Cancel and OK.
+    #[must_use]
+    pub fn dialog(mut self, styles: &Styles) -> Self {
+        let m = styles.theme.metrics;
+        self.text = styles
+            .theme
+            .typography
+            .small
+            .clone()
+            .with_size(styles.theme.typography.small.size + 1.)
+            .with_weight(astra_core::FontWeight::MEDIUM);
+        self.height = m.button_height.min(30.);
+        self.min_width = 80.;
+        self.frame.radius = m.card_radius.min(9.);
+        self.frame.highlight = Color::TRANSPARENT;
+        self.frame.shadow = Color::TRANSPARENT;
+        self
+    }
+
+    /// Compact rounded action for title bars and dense toolbars.
+    #[must_use]
+    pub fn pill(mut self, styles: &Styles) -> Self {
+        self.text = styles.theme.typography.small.clone();
+        self.height = styles.theme.metrics.button_height.min(self.text.size * 2.);
+        self.frame.radius = self.height / 2.;
+        self.frame.highlight = Color::TRANSPARENT;
+        self.frame.shadow = Color::TRANSPARENT;
+        self
     }
 
     /// The button for a view's main action, filled with the accent. Use one per view.
@@ -602,6 +635,8 @@ pub struct PopupStyle {
     pub shadow_offset: f32,
     /// Between the outline and the first and last item.
     pub padding: f32,
+    /// Limit long combo box popups to this many whole rows.
+    pub max_rows: usize,
     /// Height of one item.
     pub item_height: f32,
     /// From an item's left edge to its text.
@@ -640,6 +675,7 @@ impl PopupStyle {
                 shadow_blur: 28.0,
                 shadow_offset: 10.0,
                 padding: 4.0,
+                max_rows: 8,
                 item_height: m.control_height - 2.0,
                 item_inset: m.control_padding,
                 text: styles.theme.typography.body.clone(),
@@ -667,6 +703,7 @@ impl PopupStyle {
             shadow_blur: 12.0,
             shadow_offset: 4.0,
             padding: 3.0,
+            max_rows: 8,
             item_height: m.control_height - 3.0,
             item_inset: 6.5,
             text: styles.theme.typography.body.clone(),
@@ -876,6 +913,8 @@ pub struct TooltipStyle {
     pub pointer_gap: f32,
     /// Nearest the tooltip comes to the window's edges.
     pub edge_margin: f32,
+    /// Maximum line width of the tooltip text in logical pixels.
+    pub max_width: f32,
 }
 
 impl TooltipStyle {
@@ -902,6 +941,7 @@ impl TooltipStyle {
             shadow_blur: 8.0,
             pointer_gap: 20.0,
             edge_margin: 4.0,
+            max_width: 320.0,
         }
     }
 }
@@ -937,6 +977,24 @@ pub struct CardStyle {
 }
 
 impl CardStyle {
+    /// A self-contained modal with a title and space around its actions.
+    #[must_use]
+    pub fn dialog(styles: &Styles) -> Self {
+        let mut card = Self::resolve(styles);
+        let pad = styles.theme.metrics.spacing * 2.;
+        card.background = styles.palette.anchors.surface;
+        card.title_inside = true;
+        card.title_inset = pad;
+        card.title_height = pad + card.title.size + styles.theme.metrics.spacing;
+        card.title_baseline_gap = styles.theme.metrics.spacing;
+        card.padding = astra_core::Insets {
+            top: 0.,
+            ..astra_core::Insets::uniform(pad)
+        };
+        card.spacing = styles.theme.metrics.spacing;
+        card
+    }
+
     /// The default section card.
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
@@ -1000,6 +1058,82 @@ impl PanelStyle {
     pub fn base(styles: &Styles) -> Self {
         Self {
             background: styles.palette.anchors.background,
+        }
+    }
+}
+
+/// Numeric inputs share the inspector row typography and the text field's frame.
+pub struct NumberFieldStyle {
+    /// Caption, value and background.
+    pub row: SliderStyle,
+    /// Preferred space for the editable part of the row.
+    pub number_width: f32,
+    /// Outline for a rejected draft.
+    pub invalid: Color,
+}
+impl NumberFieldStyle {
+    /// Resolve for the current theme and interaction.
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let mut row = SliderStyle::resolve(styles, state);
+        row.frame = TextFieldStyle::resolve(styles, state).frame;
+        Self {
+            number_width: row.height * 3.,
+            row,
+            invalid: styles.palette.warning,
+        }
+    }
+}
+
+/// An interval slider with a caption above its track.
+pub struct RangeBarStyle {
+    /// Typography and caption padding.
+    pub row: SliderStyle,
+    /// Whole control height.
+    pub height: f32,
+    /// Suggested width.
+    pub width: f32,
+    /// Distance from the bottom edge to the track centre.
+    pub baseline: f32,
+    /// Track and interval thickness.
+    pub stroke: f32,
+    /// Handle radius.
+    pub radius: f32,
+    /// Extra reach for handle hit testing.
+    pub hit: f32,
+    /// Inactive track.
+    pub track: Color,
+    /// Active interval and handles.
+    pub accent: Color,
+    /// Centre of a handle.
+    pub knob: Color,
+    /// Keyboard focus and hover halo.
+    pub halo: Color,
+    /// Radius of the halo.
+    pub halo_radius: f32,
+}
+impl RangeBarStyle {
+    /// Resolve both ends of an interval against the same palette.
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let row = SliderStyle::resolve(styles, state);
+        let p = &styles.palette;
+        let accent = if state.disabled {
+            p.text_disabled
+        } else {
+            p.anchors.accent
+        };
+        Self {
+            height: row.height * 1.75,
+            width: row.height * 7.,
+            baseline: row.height * 0.43,
+            stroke: 3.,
+            radius: 6.,
+            hit: 9.,
+            halo_radius: 10.,
+            track: p.field_border.mix(p.anchors.text_muted, 0.3),
+            accent,
+            knob: p.anchors.surface,
+            halo: accent.with_alpha(0.25),
+            row,
         }
     }
 }

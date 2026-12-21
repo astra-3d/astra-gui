@@ -197,3 +197,24 @@ fn caret_hit_testing_and_selection_geometry_agree() {
     e.select_word_at(&l, Point::new(mid, 5.0));
     assert_eq!(e.selected_text(), "erosion");
 }
+#[test]
+fn caret_can_cross_soft_wraps_in_both_directions() {
+    let mut e = TextEditor::multiline("one two three four five");
+    let l = fonts().layout(
+        e.text(),
+        &TextStyle::default(),
+        LayoutOptions {
+            max_width: Some(42.),
+            ..Default::default()
+        },
+    );
+    assert!(l.line_count() > 1);
+    for _ in 0..50 {
+        e.move_caret(&l, Movement::Left, false);
+    }
+    assert_eq!(e.focus(), 0);
+    for _ in 0..50 {
+        e.move_caret(&l, Movement::Right, false);
+    }
+    assert_eq!(e.focus(), e.text().len());
+}

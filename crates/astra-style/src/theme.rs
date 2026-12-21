@@ -229,6 +229,8 @@ pub struct Motion {
     /// How long the pointer rests on a widget before its tooltip shows. A wait, not an
     /// animation, so [`Motion::NONE`] keeps it.
     pub tooltip_delay: Duration,
+    /// Time after leaving a visible tooltip during which another appears immediately.
+    pub tooltip_grace: Duration,
     /// How long a text caret stays shown, then hidden, while it blinks. Zero keeps it
     /// shown, as [`Motion::NONE`] does.
     pub caret_blink: Duration,
@@ -245,6 +247,7 @@ impl Default for Motion {
             easing: Easing::EaseOut,
             // Qt's default wake-up delay for tooltips.
             tooltip_delay: Duration::from_millis(700),
+            tooltip_grace: Duration::from_millis(400),
             // Half of Qt's default cursor flash time, 1000 ms per cycle.
             caret_blink: Duration::from_millis(500),
             // GTK's default.
@@ -261,6 +264,7 @@ impl Motion {
         normal: Duration::ZERO,
         easing: Easing::Linear,
         tooltip_delay: Duration::from_millis(700),
+        tooltip_grace: Duration::from_millis(400),
         caret_blink: Duration::ZERO,
         caret_blink_timeout: Duration::ZERO,
     };

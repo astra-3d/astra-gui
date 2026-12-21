@@ -13,8 +13,10 @@ use astra_text::TextLayout;
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{Prop, StateTweens, TextCache, interaction, paint_frame, text_origin};
+use crate::number::NumberField;
 
-/// A labelled slider over a numeric range.
+/// A labelled slider over a numeric range. Double-click, press Enter or F2,
+/// or start typing a number to edit the value directly.
 ///
 /// - Pressing sets the value under the pointer; dragging follows it, even outside the
 ///   row. Escape during a drag restores the value from before the press.
@@ -25,14 +27,9 @@ use crate::common::{Prop, StateTweens, TextCache, interaction, paint_frame, text
 ///   [`precision`](Self::precision) decimals.
 #[derive(Debug)]
 pub struct Slider {
-    label: Prop<String>,
-    value: Signal<f64>,
-    min: f64,
-    max: f64,
-    step: f64,
-    precision: usize,
-    disabled: Prop<bool>,
+    field: NumberField,
     drag_start: Option<f64>,
+    last_press: Option<f64>,
     label_cache: TextCache,
     value_cache: TextCache,
     sample_cache: TextCache,
@@ -46,17 +43,10 @@ impl Slider {
         value: Signal<f64>,
         range: RangeInclusive<f64>,
     ) -> Self {
-        let (min, max) = (*range.start(), *range.end());
-        let (min, max) = if min <= max { (min, max) } else { (max, min) };
         Self {
-            label: label.into(),
-            value,
-            min,
-            max,
-            step: 0.0,
-            precision: 2,
-            disabled: Prop::Fixed(false),
+            field: NumberField::new(label, value, range),
             drag_start: None,
+            last_press: None,
             label_cache: TextCache::default(),
             value_cache: TextCache::default(),
             sample_cache: TextCache::default(),
@@ -68,76 +58,51 @@ impl Slider {
     /// continuous; arrow keys then move by a hundredth of the range.
     #[must_use]
     pub fn step(mut self, step: f64) -> Self {
-        self.step = if step.is_finite() { step.abs() } else { 0.0 };
+        self.field.spec.set_step(step);
         self
     }
 
     /// Shows the value with `decimals` digits after the point. The default is 2.
     #[must_use]
     pub fn precision(mut self, decimals: usize) -> Self {
-        self.precision = decimals;
+        self.field.spec.precision = decimals;
         self
     }
 
     /// Disables the slider while `disabled` is true.
     #[must_use]
     pub fn disabled(mut self, disabled: impl Into<Prop<bool>>) -> Self {
-        self.disabled = disabled.into();
+        self.field.disabled = disabled.into();
         self
     }
 
-    fn fraction(&self, value: f64) -> f32 {
-        if self.max > self.min {
-            (((value - self.min) / (self.max - self.min)).clamp(0.0, 1.0)) as f32
-        } else {
-            0.0
-        }
+    /// Show a spinner and block adjustment while the value loads.
+    #[must_use]
+    pub fn loading(mut self, loading: impl Into<Prop<bool>>) -> Self {
+        self.field.loading = loading.into();
+        self
     }
-
-    fn snap(&self, value: f64) -> f64 {
-        let v = if value.is_nan() { self.min } else { value };
-        let v = if self.step > 0.0 {
-            self.min + ((v - self.min) / self.step).round() * self.step
-        } else {
-            v
-        };
-        v.clamp(self.min, self.max)
-    }
-
-    fn key_step(&self) -> f64 {
-        if self.step > 0.0 {
-            self.step
-        } else {
-            (self.max - self.min) / 100.0
-        }
-    }
-
-    fn set(&self, value: f64) {
-        self.value.set_if_changed(self.snap(value));
-    }
-
     fn set_from_x(&self, cx: &EventCx<'_>, x: f32) {
-        let rect = cx.rect();
-        let width = (rect.width() - 2.0).max(1.0);
-        let t = f64::from(((x - rect.min.x - 1.0) / width).clamp(0.0, 1.0));
-        self.set(self.min + t * (self.max - self.min));
-    }
-
-    fn format(&self, value: f64) -> String {
-        format!("{value:.*}", self.precision)
+        let border = cx.styles().theme.metrics.border_width;
+        let track = cx.rect().inflate(-border, -border);
+        let t = (x - track.x()) / track.width().max(f32::EPSILON);
+        self.field.value.set_if_changed(self.field.spec.at(t));
     }
 }
 
 impl Widget for Slider {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
         let style = SliderStyle::resolve(&cx.styles(), Default::default());
-        let label = self.label.get();
+        let label = self.field.label.get();
         let label_w = self
             .label_cache
             .get(cx.fonts(), &label, &style.text)
             .size()
             .width;
-        let sample = self.format(self.max.abs().max(self.min.abs()));
+        let sample = self
+            .field
+            .spec
+            .format(self.field.spec.max.abs().max(self.field.spec.min.abs()));
         let value_w = self
             .sample_cache
             .get(cx.fonts(), &sample, &style.text)
@@ -151,7 +116,11 @@ impl Widget for Slider {
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        let state = interaction(cx, self.disabled.get(), false);
+        if self.field.editing() || self.field.loading.get() {
+            self.field.paint(cx);
+            return;
+        }
+        let state = interaction(cx, self.field.disabled.get(), false);
         let styles = cx.styles();
         let mut style = SliderStyle::resolve(&styles, state);
         let (hover, press) = self.tweens.update(cx, &styles, state);
@@ -174,10 +143,10 @@ impl Widget for Slider {
         style.fill = rest.fill.mix(active.fill, handled);
         style.marker_inset =
             rest.marker_inset + (active.marker_inset - rest.marker_inset) * handled;
-        let value = self.value.get();
+        let value = self.field.value.get();
         let rect = cx.rect();
         paint_frame(cx.list(), rect, &style.frame);
-        let fraction = self.fraction(value);
+        let fraction = self.field.spec.fraction(value);
         let mut fill_rect = None;
         if fraction > 0.0 {
             // Inside the outline, with no minimum width beyond one pixel.
@@ -197,10 +166,10 @@ impl Widget for Slider {
             }
             fill_rect = Some(fill);
         }
-        let text = self.format(value);
+        let text = self.field.spec.format(value);
         let value_layout = self.value_cache.get(cx.fonts(), &text, &style.text);
         let value_x = rect.max.x - style.value_inset - value_layout.size().width;
-        let label = self.label.get();
+        let label = self.field.label.get();
         let label_x = rect.min.x + style.label_inset;
         let label = self.label_cache.get_elided(
             cx.fonts(),
@@ -237,9 +206,10 @@ impl Widget for Slider {
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
-        if self.disabled.get_untracked() {
+        if !self.accepts_focus() || self.field.editing() {
             self.drag_start = None;
-            return Propagation::Continue;
+            self.last_press = None;
+            return self.field.event(cx, event);
         }
         match event {
             Event::PointerMove { position } => {
@@ -252,9 +222,18 @@ impl Widget for Slider {
             Event::PointerDown {
                 button: PointerButton::Primary,
                 position,
-                ..
+                clicks,
             } => {
-                self.drag_start = Some(self.value.get_untracked());
+                if *clicks == 2
+                    && let Some(original) = self.last_press.take()
+                {
+                    self.field.value.set_if_changed(original);
+                    self.drag_start = None;
+                    self.field.begin(cx);
+                    return Propagation::Stop;
+                }
+                self.drag_start = Some(self.field.value.get_untracked());
+                self.last_press = self.drag_start;
                 self.set_from_x(cx, position.x);
                 Propagation::Stop
             }
@@ -265,53 +244,46 @@ impl Widget for Slider {
                 self.drag_start = None;
                 Propagation::Stop
             }
-            Event::Key(k) if k.pressed => {
-                let value = self.value.get_untracked();
-                let mut step = self.key_step();
-                if k.modifiers.shift {
-                    step *= 10.0;
-                } else if k.modifiers.alt {
-                    step /= 10.0;
+            Event::FocusOut | Event::WindowFocusLost => {
+                if let Some(start) = self.drag_start.take() {
+                    self.field.value.set_if_changed(start);
                 }
-                let page = (self.max - self.min) / 10.0;
-                let target = match &k.key {
-                    key if key.is(NamedKey::ArrowRight) || key.is(NamedKey::ArrowUp) => {
-                        value + step
-                    }
-                    key if key.is(NamedKey::ArrowLeft) || key.is(NamedKey::ArrowDown) => {
-                        value - step
-                    }
-                    key if key.is(NamedKey::PageUp) => value + page,
-                    key if key.is(NamedKey::PageDown) => value - page,
-                    key if key.is(NamedKey::Home) => self.min,
-                    key if key.is(NamedKey::End) => self.max,
-                    key if key.is(NamedKey::Escape) => match self.drag_start.take() {
-                        Some(start) => start,
-                        None => return Propagation::Continue,
-                    },
-                    _ => return Propagation::Continue,
-                };
-                self.set(target);
+                self.last_press = None;
+                Propagation::Continue
+            }
+            Event::Key(k) if k.pressed => {
+                self.last_press = None;
+                if k.key.is(NamedKey::Escape)
+                    && let Some(v) = self.drag_start.take()
+                {
+                    self.field.value.set_if_changed(v);
+                } else if self.drag_start.is_none()
+                    && (k.key.is(NamedKey::Enter)
+                        || k.key.is(NamedKey::F2)
+                        || NumberField::starts_input(k))
+                {
+                    return self.field.event(cx, event);
+                } else if let Some(v) = self.field.spec.key(k, self.field.value.get_untracked()) {
+                    self.field.value.set_if_changed(v);
+                } else {
+                    return Propagation::Continue;
+                }
                 Propagation::Stop
             }
             _ => Propagation::Continue,
         }
     }
-
     fn accepts_focus(&self) -> bool {
-        !self.disabled.get_untracked()
+        self.field.accepts_focus()
     }
-
     fn role(&self) -> Role {
         Role::Slider
     }
-
     fn label(&self) -> Option<String> {
-        Some(self.label.get_untracked())
+        self.field.label()
     }
-
     fn value(&self) -> Option<String> {
-        Some(self.format(self.value.get_untracked()))
+        self.field.value()
     }
 }
 

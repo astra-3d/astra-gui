@@ -44,6 +44,8 @@ pub enum Event {
     },
     /// A key was pressed or released. Sent to the focused widget, then its ancestors.
     Key(KeyEvent),
+    /// The window lost focus. Cancel transient input such as a drag or held key.
+    WindowFocusLost,
     /// The widget received keyboard focus.
     FocusIn,
     /// The widget lost keyboard focus.

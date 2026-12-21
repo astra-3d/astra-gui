@@ -1,10 +1,10 @@
-//! Scroll area: shows a window onto content taller than the space it is given.
+//! Scroll area: shows a window onto content larger than the space it is given.
 
 use std::cell::Cell;
 use std::rc::Rc;
 
 use astra_core::{Easing, NamedKey, PointerButton, Rect, ScrollDelta};
-use astra_layout::{Extent, SizeHint};
+use astra_layout::{Axis, Extent, SizeHint};
 use astra_reactive::{Signal, signal};
 use astra_style::{Interaction, ScrollBarStyle};
 use astra_ui::{
@@ -29,6 +29,7 @@ impl Extents {
 struct Shared {
     offset: Cell<Option<Signal<f32>>>,
     extents: Cell<Option<Signal<Extents>>>,
+    hover: Cell<Option<Signal<bool>>>,
 }
 
 impl Shared {
@@ -48,24 +49,34 @@ impl Shared {
     }
 }
 
-/// A vertical scroll area around one child.
+// Work in vertical coordinates for both axes. Transposing twice restores window space.
+fn orient(axis: Axis, r: Rect) -> Rect {
+    match axis {
+        Axis::Horizontal => Rect::new(r.min.y, r.min.x, r.max.y, r.max.x),
+        Axis::Vertical => r,
+    }
+}
+
+/// A scroll area around one child. Defaults to vertical scrolling.
 ///
-/// The child gets the area's width and its own preferred height, or the area's height if
-/// that is more; the area shows the part at the scroll offset and clips the rest. A thin
-/// bar at the right edge, over the content, shows where the view is when the content
+/// The child fills the viewport and can grow to its preferred size along the scroll
+/// axis. A thin bar along the right or bottom edge shows where the view is when content
 /// overflows; drag its thumb, or press beside it to move a page.
 ///
 /// - The wheel scrolls three lines per notch and eases there over the theme's fast
 ///   duration; trackpads scroll by their exact distance.
-/// - Page Up, Page Down, Home, End and the up and down arrows scroll when the focused
+/// - Page Up, Page Down, Home, End and the corresponding arrows scroll when the focused
 ///   widget inside does not use them.
+/// - Keyboard focus reveals the new control, including inside nested areas.
 /// - At either end, scrolling further passes to an enclosing scroll area.
 ///
 /// Only content inside the area is painted or hit-tested, so a long list costs what its
 /// visible rows cost.
 pub struct ScrollArea {
+    axis: Axis,
     shared: Rc<Shared>,
     given_offset: Option<Signal<f32>>,
+    auto_hide: bool,
     /// The wheel's ease: its target, and the tween once a frame has started it.
     wheel: Option<(f32, Option<Tween>)>,
 }
@@ -87,13 +98,27 @@ impl ScrollArea {
     #[must_use]
     pub fn new() -> Self {
         Self {
+            axis: Axis::Vertical,
             shared: Rc::default(),
             given_offset: None,
+            auto_hide: false,
             wheel: None,
         }
     }
 
-    /// Uses `offset`, in logical pixels from the top, as the scroll position, so the
+    /// Scroll from left to right with a trackpad, wheel or arrow keys.
+    /// A vertical wheel scrolls this area when no horizontal delta is supplied.
+    /// Vertical trackpad movement passes through unless Shift is down.
+    /// Nest inside a vertical [ScrollArea] to pan in both directions.
+    #[must_use]
+    pub fn horizontal() -> Self {
+        Self {
+            axis: Axis::Horizontal,
+            ..Self::new()
+        }
+    }
+
+    /// Uses `offset`, in logical pixels from the start, as the scroll position, so the
     /// application can read and set it. Values past either end are shown clamped.
     #[must_use]
     pub fn offset(mut self, offset: Signal<f32>) -> Self {
@@ -101,9 +126,17 @@ impl ScrollArea {
         self
     }
 
+    /// Only show the scrollbar while the pointer is inside the area or dragging the thumb.
+    #[must_use]
+    pub fn auto_hide(mut self) -> Self {
+        self.auto_hide = true;
+        self
+    }
+
     /// The scroll area around `content`.
     pub fn with(self, content: impl Into<Element>) -> Element {
         let bar = ScrollBar {
+            axis: self.axis,
             shared: self.shared.clone(),
             drag: None,
         };
@@ -159,25 +192,29 @@ impl ScrollArea {
 impl Widget for ScrollArea {
     fn mounted(&mut self, _cx: &mut EventCx<'_>) {
         let offset = self.given_offset.unwrap_or_else(|| signal(0.0));
+        if self.auto_hide {
+            self.shared.hover.set(Some(signal(false)));
+        }
         self.shared.offset.set(Some(offset));
         self.shared.extents.set(Some(signal(Extents::default())));
     }
 
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
         let content = cx.child_hints().first().copied().unwrap_or_default();
-        SizeHint::new(
-            content.width,
-            Extent::expanding(0.0, content.height.preferred),
-        )
+        let along = Extent::expanding(0.0, content.along(self.axis).preferred);
+        match self.axis {
+            Axis::Horizontal => SizeHint::new(along, content.height),
+            Axis::Vertical => SizeHint::new(content.width, along),
+        }
     }
 
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
-        let rect = cx.rect();
+        let rect = orient(self.axis, cx.rect());
         let Some(content) = cx.child_hints().first().copied() else {
             return;
         };
         let extents = Extents {
-            content: content.height.preferred.max(rect.height()),
+            content: content.along(self.axis).preferred.max(rect.height()),
             viewport: rect.height(),
         };
         if let Some(e) = self.shared.extents.get() {
@@ -188,11 +225,14 @@ impl Widget for ScrollArea {
         let offset = offset.clamp(0.0, extents.max_offset()).round();
         cx.place_child(
             0,
-            Rect::from_xywh(
-                rect.min.x,
-                rect.min.y - offset,
-                rect.width(),
-                extents.content,
+            orient(
+                self.axis,
+                Rect::from_xywh(
+                    rect.min.x,
+                    rect.min.y - offset,
+                    rect.width(),
+                    extents.content,
+                ),
             ),
         );
         let style = ScrollBarStyle::resolve(&cx.styles(), Interaction::default());
@@ -206,7 +246,25 @@ impl Widget for ScrollArea {
         } else {
             Rect::ZERO
         };
-        cx.place_child(1, bar);
+        cx.place_child(1, orient(self.axis, bar));
+    }
+
+    fn reveal(&mut self, viewport: Rect, target: Rect) -> Rect {
+        let (viewport, target) = (orient(self.axis, viewport), orient(self.axis, target));
+        let top = target.y() - viewport.y();
+        let bottom = target.max.y - viewport.max.y;
+        let delta = if top < 0. || target.height() > viewport.height() {
+            top
+        } else {
+            bottom.max(0.)
+        };
+        self.scroll_by(delta);
+        orient(
+            self.axis,
+            target
+                .translate(astra_core::Vec2::new(0., -delta))
+                .intersect(viewport),
+        )
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
@@ -214,29 +272,44 @@ impl Widget for ScrollArea {
         let viewport = self.shared.extents_untracked().viewport;
         let page = (viewport - style.line_step).max(style.line_step);
         let moved = match event {
-            Event::Scroll { delta, .. } => match *delta {
-                ScrollDelta::Lines { y, .. } => {
-                    if y == 0.0 {
-                        return Propagation::Continue;
-                    }
-                    self.ease_by(cx, -y * style.wheel_step)
+            Event::PointerEnter | Event::PointerLeave => {
+                if let Some(h) = self.shared.hover.get() {
+                    h.set_if_changed(matches!(event, Event::PointerEnter))
                 }
-                ScrollDelta::Pixels { y, .. } => {
-                    if y == 0.0 {
-                        return Propagation::Continue;
-                    }
-                    self.scroll_by(-y)
+                return Propagation::Continue;
+            }
+            Event::Scroll { delta, .. } => {
+                let (x, y, lines) = match *delta {
+                    ScrollDelta::Lines { x, y } => (x, y, true),
+                    ScrollDelta::Pixels { x, y } => (x, y, false),
+                };
+                let amount = match self.axis {
+                    Axis::Horizontal if x == 0. && (lines || cx.modifiers().shift) => y,
+                    Axis::Horizontal => x,
+                    Axis::Vertical => y,
+                };
+                if amount == 0. {
+                    return Propagation::Continue;
                 }
-            },
+                if lines {
+                    self.ease_by(cx, -amount * style.wheel_step)
+                } else {
+                    self.scroll_by(-amount)
+                }
+            }
             Event::Key(k) if k.pressed => {
                 let key = &k.key;
+                let (back, forward) = match self.axis {
+                    Axis::Horizontal => (NamedKey::ArrowLeft, NamedKey::ArrowRight),
+                    Axis::Vertical => (NamedKey::ArrowUp, NamedKey::ArrowDown),
+                };
                 if key.is(NamedKey::PageDown) {
                     self.scroll_by(page)
                 } else if key.is(NamedKey::PageUp) {
                     self.scroll_by(-page)
-                } else if key.is(NamedKey::ArrowDown) {
+                } else if key.is(forward) {
                     self.scroll_by(style.line_step)
-                } else if key.is(NamedKey::ArrowUp) {
+                } else if key.is(back) {
                     self.scroll_by(-style.line_step)
                 } else if key.is(NamedKey::Home) {
                     self.scroll_by(f32::NEG_INFINITY)
@@ -278,10 +351,11 @@ impl Widget for ScrollArea {
     }
 }
 
-/// The bar of a scroll area, over the content at its right edge.
+/// The bar of a scroll area, over the content along its scrolling axis.
 struct ScrollBar {
+    axis: Axis,
     shared: Rc<Shared>,
-    /// While dragging: the pointer's y and the offset when the drag began.
+    /// While dragging: the pointer's coordinate and the offset when the drag began.
     drag: Option<(f32, f32)>,
 }
 
@@ -292,16 +366,23 @@ impl ScrollBar {
         if max <= 0.0 || extents.content <= 0.0 {
             return Rect::ZERO;
         }
+        let bar = orient(self.axis, bar);
         let length = (bar.height() * extents.viewport / extents.content)
             .max(style.min_thumb)
             .min(bar.height());
         let top = bar.min.y + (bar.height() - length) * (offset.clamp(0.0, max) / max);
-        Rect::from_xywh(bar.min.x, top.round(), bar.width(), length.round())
+        orient(
+            self.axis,
+            Rect::from_xywh(bar.min.x, top.round(), bar.width(), length.round()),
+        )
     }
 }
 
 impl Widget for ScrollBar {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        if self.drag.is_none() && self.shared.hover.get().is_some_and(|h| !h.get()) {
+            return;
+        }
         let extents = self.shared.extents();
         let offset = self.shared.offset().map_or(0.0, |o| o.get());
         let state = Interaction {
@@ -329,6 +410,10 @@ impl Widget for ScrollBar {
         let style = ScrollBarStyle::resolve(&cx.styles(), Interaction::default());
         let extents = self.shared.extents_untracked();
         let bar = cx.rect();
+        let coord = |point: astra_core::Point| match self.axis {
+            Axis::Horizontal => point.x,
+            Axis::Vertical => point.y,
+        };
         match event {
             Event::PointerDown {
                 button: PointerButton::Primary,
@@ -337,23 +422,24 @@ impl Widget for ScrollBar {
             } => {
                 let current = offset.get_untracked().clamp(0.0, extents.max_offset());
                 let thumb = self.thumb(bar, extents, current, &style);
-                if position.y < thumb.min.y {
+                if coord(*position) < coord(thumb.min) {
                     offset.set((current - extents.viewport).max(0.0));
-                } else if position.y >= thumb.max.y {
+                } else if coord(*position) >= coord(thumb.max) {
                     offset.set((current + extents.viewport).min(extents.max_offset()));
                 } else {
-                    self.drag = Some((position.y, current));
+                    self.drag = Some((coord(*position), current));
                     cx.request_paint();
                 }
                 Propagation::Stop
             }
             Event::PointerMove { position } => {
-                if let Some((start_y, start_offset)) = self.drag {
+                if let Some((start_position, start_offset)) = self.drag {
                     let thumb = self.thumb(bar, extents, start_offset, &style);
-                    let travel = bar.height() - thumb.height();
+                    let travel =
+                        orient(self.axis, bar).height() - orient(self.axis, thumb).height();
                     if travel > 0.0 {
                         let per_pixel = extents.max_offset() / travel;
-                        let to = start_offset + (position.y - start_y) * per_pixel;
+                        let to = start_offset + (coord(*position) - start_position) * per_pixel;
                         offset.set(to.clamp(0.0, extents.max_offset()));
                     }
                 }

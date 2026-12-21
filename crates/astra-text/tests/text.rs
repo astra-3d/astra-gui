@@ -227,3 +227,34 @@ fn elision_never_cuts_inside_a_character() {
         assert!(cut.glyph_count() >= 1);
     }
 }
+#[test]
+fn spans_respect_utf8_boundaries_and_wrap_long_tokens() {
+    use astra_text::TextSpan;
+    let text = "éabcdefghijklmnopq";
+    let ink = astra_core::Color::WHITE;
+    let layout = fonts().layout_spans(
+        text,
+        &noto(14.),
+        LayoutOptions {
+            max_width: Some(44.),
+            ..Default::default()
+        },
+        &[
+            TextSpan {
+                range: 1..2,
+                color: Some(ink),
+                ..Default::default()
+            },
+            TextSpan {
+                range: 2..text.len(),
+                color: Some(ink),
+                bold: true,
+                italic: true,
+                ..Default::default()
+            },
+        ],
+    );
+    assert!(layout.line_count() > 1);
+    assert_eq!(layout.glyph_runs().next().unwrap().color(), None);
+    assert!(layout.glyph_runs().any(|r| r.color() == Some(ink)));
+}

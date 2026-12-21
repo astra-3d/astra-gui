@@ -8,6 +8,21 @@ use parley::{
 
 use crate::TextLayout;
 
+/// Style overrides for a UTF-8 byte range in a paragraph.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct TextSpan {
+    /// Invalid ranges are ignored.
+    pub range: std::ops::Range<usize>,
+    /// Use a bold face.
+    pub bold: bool,
+    /// Use an italic face.
+    pub italic: bool,
+    /// Use a fixed-width family.
+    pub monospace: bool,
+    /// Override the foreground passed to the renderer.
+    pub color: Option<astra_core::Color>,
+}
+
 /// How a paragraph is fitted into the space it is given.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct LayoutOptions {
@@ -25,7 +40,7 @@ pub struct LayoutOptions {
 /// the thread that owns it.
 pub struct FontSystem {
     fonts: FontContext,
-    layouts: LayoutContext<()>,
+    layouts: LayoutContext<Option<astra_core::Color>>,
     /// Families registered by the application, in registration order.
     registered: Vec<String>,
     system_fonts: bool,
@@ -121,6 +136,18 @@ impl FontSystem {
     /// metrics are. The result does not depend on the display scale; the renderer
     /// rasterises glyphs at the physical size when drawing.
     pub fn layout(&mut self, text: &str, style: &TextStyle, options: LayoutOptions) -> TextLayout {
+        self.layout_spans(text, style, options, &[])
+    }
+
+    /// Shapes all runs together so wrapping, selection and bidirectional text share
+    /// one set of positions, even across style changes.
+    pub fn layout_spans(
+        &mut self,
+        text: &str,
+        style: &TextStyle,
+        options: LayoutOptions,
+        spans: &[TextSpan],
+    ) -> TextLayout {
         let mut builder = self
             .layouts
             .ranged_builder(&mut self.fonts, text, 1.0, true);
@@ -150,6 +177,38 @@ impl FontSystem {
         }));
         if style.letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
+        }
+        if options.max_width.is_some() {
+            builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
+        }
+        for span in spans {
+            let r = &span.range;
+            if r.is_empty() || text.get(r.clone()).is_none() {
+                continue;
+            }
+            if span.bold {
+                builder.push(
+                    StyleProperty::FontWeight(parley::FontWeight::BOLD),
+                    r.clone(),
+                );
+            }
+            if span.italic {
+                builder.push(
+                    StyleProperty::FontStyle(parley::FontStyle::Italic),
+                    r.clone(),
+                );
+            }
+            if span.monospace {
+                builder.push(
+                    StyleProperty::FontFamily(
+                        FontFamilyName::Generic(GenericFamily::Monospace).into(),
+                    ),
+                    r.clone(),
+                );
+            }
+            if span.color.is_some() {
+                builder.push(StyleProperty::Brush(span.color), r.clone());
+            }
         }
         let mut layout = builder.build(text);
         // Alignment is applied while breaking lines, so it must be set first.

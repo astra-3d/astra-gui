@@ -119,7 +119,12 @@ impl Widget for Toggle {
 
         if let Some(label) = &self.label {
             let text = label.get();
-            let layout = self.cache.get(cx.fonts(), &text, &style.text);
+            let layout = self.cache.get_elided(
+                cx.fonts(),
+                &text,
+                &style.text,
+                rect.max.x - track.max.x - style.gap,
+            );
             let origin = text_origin(rect, &layout, track.max.x + style.gap);
             cx.list().push_clip(rect);
             cx.list().text(origin, &layout, style.text_color);

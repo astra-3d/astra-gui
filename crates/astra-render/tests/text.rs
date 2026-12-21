@@ -243,3 +243,37 @@ fn atlas_grows_and_recovers_from_overflow() {
     let (_, _, _, y1) = ink_box(&image, (0, 0, 120, 50)).expect("text after overflow");
     assert_eq!(y1, 31);
 }
+
+// Uses the installed colour font. The font itself never ships with Astra.
+#[cfg(target_os = "macos")]
+#[test]
+fn emoji_keep_their_colours_and_share_one_draw_with_text() {
+    let mut fonts = FontSystem::new();
+    let layout = Arc::new(fonts.layout(
+        "A 🚀 🌈 😀",
+        &TextStyle::new(FontFamily::SystemUi, 32.),
+        LayoutOptions::default(),
+    ));
+    let mut list = DisplayList::new();
+    list.text(Point::new(5., 5.), &layout, Color::WHITE);
+    let mut renderer = None;
+    let Some((image, stats)) = render_with(&mut renderer, "color-emoji", &list, (256, 72), 1.)
+    else {
+        return;
+    };
+    assert_eq!(stats.draw_calls, 1);
+    assert!(
+        image
+            .pixels
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|p| p[0].abs_diff(p[2]) > 60)
+            .count()
+            > 80
+    );
+    let (again, stats) =
+        render_with(&mut renderer, "color-emoji-again", &list, (256, 72), 1.).unwrap();
+    assert_eq!(stats.glyphs_rasterized, 0);
+    assert_eq!(image.pixels, again.pixels);
+}

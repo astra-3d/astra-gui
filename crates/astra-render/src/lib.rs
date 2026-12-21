@@ -9,7 +9,7 @@
 //!   rectangles, borders, soft shadows) evaluated in one pipeline, with rounded clipping
 //!   in the shader. Strokes, paths, images and glyphs come in later milestones.
 //! - Window surfaces ([`WindowSurface`]) and the shared GPU device ([`GpuContext`]), which
-//!   `astra-viewport` will reuse for application rendering.
+//!   `astra-viewport` reuses for application rendering.
 //! - Offscreen rendering to memory ([`Image`]) for tests, screenshots and benchmarks.
 //!
 //! # Does not own
@@ -33,6 +33,7 @@ mod display_list;
 mod glyph_cache;
 mod gpu;
 mod headless;
+mod layer;
 mod prepare;
 mod renderer;
 mod surface;
@@ -40,6 +41,7 @@ mod surface;
 pub use display_list::{Border, BoxShadow, Command, DisplayList};
 pub use gpu::{GpuContext, RenderError};
 pub use headless::Image;
+pub use layer::{GpuFrame, GpuLayer};
 pub use prepare::PrepareStats;
 pub use renderer::{RenderStats, RenderTarget, Renderer};
 pub use surface::{SurfaceFrame, WindowSurface};

@@ -1,18 +1,19 @@
 //! Tooltip: a short text that appears when the pointer rests on a widget.
 
 use astra_core::{Point, Rect, Size, Vec2};
-use astra_layout::{Extent, SizeHint};
 use astra_render::{Border, BoxShadow};
 use astra_style::TooltipStyle;
+use astra_text::TextLayout;
 use astra_ui::{
-    ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, TimerId, Widget,
-    WidgetId,
+    ArrangeCx, Element, Event, EventCx, PaintCx, Propagation, Role, TimerId, Widget, WidgetId,
 };
+use std::{cell::RefCell, rc::Rc, sync::Arc};
 
 use crate::common::{Prop, TextCache};
 
 /// Shows `text` near the pointer once it has rested on the wrapped widget for the
-/// theme's tooltip delay.
+/// theme's tooltip delay. Nearby tips show immediately after leaving a visible one.
+/// Explicit line breaks are preserved and long lines wrap to fit the window.
 ///
 /// The tip appears below the pointer, shifted to stay inside the window, or above it when
 /// there is no room below. It takes no pointer input and no focus, and it closes when the
@@ -44,7 +45,7 @@ impl Tooltip {
         if let Some(timer) = self.timer.take() {
             cx.cancel_timer(timer);
         }
-        let delay = cx.styles().theme.motion.tooltip_delay;
+        let delay = cx.tooltip_delay();
         self.timer = Some(cx.start_timer(delay));
     }
 
@@ -55,6 +56,7 @@ impl Tooltip {
         if let Some(layer) = self.layer.take()
             && cx.is_layer_open(layer)
         {
+            cx.tooltip_left();
             cx.close_layer(layer);
         }
     }
@@ -81,10 +83,16 @@ impl Widget for Tooltip {
                     && !cx.is_pointer_captured()
                     && !text.is_empty()
                 {
-                    let layer = Element::new(TipLayer { pointer }).child(TipCard {
+                    let card = Rc::new(TipCard {
                         text,
-                        cache: TextCache::default(),
+                        layout: RefCell::default(),
                     });
+                    let layer = Element::new(TipLayer {
+                        pointer,
+                        card: card.clone(),
+                        cache: TextCache::default(),
+                    })
+                    .child(TipContent(card));
                     self.layer = Some(cx.open_transient_layer(layer));
                 }
                 return Propagation::Stop;
@@ -98,17 +106,30 @@ impl Widget for Tooltip {
 /// The root of an open tip's layer: covers the window and places the card by the pointer.
 struct TipLayer {
     pointer: Point,
+    card: Rc<TipCard>,
+    cache: TextCache,
 }
 
 impl Widget for TipLayer {
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
-        let Some(hint) = cx.child_hints().first() else {
-            return;
-        };
         let style = TooltipStyle::resolve(&cx.styles());
         let window = cx.rect();
-        let size = Size::new(hint.width.preferred, hint.height.preferred);
         let m = style.edge_margin;
+        let (px, py) = style.padding;
+        let dx = 2. * (px + style.border_width);
+        let dy = 2. * (py + style.border_width);
+        let available = (window.width() - 2. * m).max(0.);
+        let width = style.max_width.min(available - dx).max(1.);
+        let layout = self
+            .cache
+            .get_wrapped(cx.fonts(), &self.card.text, &style.text, Some(width));
+        let size = Size::new(
+            (layout.size().width + dx).ceil().min(available),
+            (layout.size().height + dy)
+                .ceil()
+                .min((window.height() - 2. * m).max(0.)),
+        );
+        self.card.layout.replace(Some(layout));
         let x = self
             .pointer
             .x
@@ -134,21 +155,12 @@ impl Widget for TipLayer {
 /// The card with the text.
 struct TipCard {
     text: String,
-    cache: TextCache,
+    layout: RefCell<Option<Arc<TextLayout>>>,
 }
 
-impl Widget for TipCard {
-    fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
-        let style = TooltipStyle::resolve(&cx.styles());
-        let text = self.cache.get(cx.fonts(), &self.text, &style.text).size();
-        let (px, py) = style.padding;
-        let b = style.border_width;
-        SizeHint::new(
-            Extent::fixed((text.width + 2.0 * (px + b)).ceil()),
-            Extent::fixed((text.height + 2.0 * (py + b)).ceil()),
-        )
-    }
+struct TipContent(Rc<TipCard>);
 
+impl Widget for TipContent {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let style = TooltipStyle::resolve(&cx.styles());
         let rect = cx.rect();
@@ -170,11 +182,16 @@ impl Widget for TipCard {
             style.background,
             Some(Border::new(style.border_width, style.border)),
         );
-        let layout = self.cache.get(cx.fonts(), &self.text, &style.text);
+        let layout = self.0.layout.borrow();
+        let Some(layout) = layout.as_ref() else {
+            return;
+        };
         let (px, py) = style.padding;
         let b = style.border_width;
         let origin = Point::new(rect.min.x + b + px, rect.min.y + b + py);
-        cx.list().text(origin, &layout, style.text_color);
+        cx.list().push_clip(rect);
+        cx.list().text(origin, layout, style.text_color);
+        cx.list().pop_clip();
     }
 
     fn hit_test(&self, _point: Point, _rect: Rect) -> bool {
@@ -186,6 +203,6 @@ impl Widget for TipCard {
     }
 
     fn label(&self) -> Option<String> {
-        Some(self.text.clone())
+        Some(self.0.text.clone())
     }
 }

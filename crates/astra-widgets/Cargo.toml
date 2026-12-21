@@ -18,6 +18,8 @@ astra-render.workspace = true
 astra-style.workspace = true
 astra-text.workspace = true
 astra-ui.workspace = true
+pulldown-cmark = { version = "0.13.6", default-features = false }
+unicode-segmentation = "1.14.0"
 
 [dev-dependencies]
 astra-core.workspace = true

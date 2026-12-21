@@ -12,4 +12,13 @@ workspace = true
 
 [dependencies]
 astra = { workspace = true, features = ["full"] }
+bytemuck = "1.25.2"
 png = "0.18.1"
+
+[[bench]]
+name = "shell"
+harness = false
+
+[[bench]]
+name = "viewport"
+harness = false

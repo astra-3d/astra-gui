@@ -7,8 +7,7 @@
 //! - The one-dimensional distribution both are built on, public so that grids and
 //!   splitters can share it.
 //!
-//! Still to come: grid and form layouts, and height-for-width (wrapping text), each in the
-//! milestone that first needs it.
+//! - [GridLayout] for shared rows and columns, including label/field pairs.
 //!
 //! # Does not own
 //!
@@ -22,6 +21,9 @@
 //! room is short, items shrink toward their minimum in proportion to how far they can
 //! shrink. Results are whole logical pixels, so neighbouring items never overlap or leave
 //! hairline gaps.
+
+mod grid;
+pub use grid::GridLayout;
 
 use astra_core::{Insets, Rect, Size};
 

@@ -115,7 +115,7 @@ The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL 
 
 ### As built in M1
 
-- Rounded rectangles (fill and inside border), soft shadows and glyphs (since M2) share **one instanced pipeline**: a frame is one draw call, and paint order is simply instance order. Paths and images may add pipelines, and with them the ordering problem described above.
+- Rounded rectangles, soft shadows, gradients, lines, glyphs and embedded layers share **one instanced pipeline**. An ordinary UI frame takes one draw call. Each visible GPU layer splits the batch at its position in the display list so the renderer can bind the layer texture. Paint order and the rounded clip apply to all primitives.
 - Each instance carries **one rounded clip**, evaluated in the fragment shader. Nested clips are intersected on the CPU. When one clip contains the other, the inner clip's radii are exact; when two rounded clips only partly overlap, their intersection is drawn with square corners.
 - Preparation (scaling, snapping to the physical pixel grid, clip resolution, culling) is pure CPU code in `prepare.rs`, unit-tested without a GPU, and allocation-free once its buffers have grown.
 - Shadows apply the Gaussian's cumulative distribution to the shape's signed distance. That is exact for straight edges and slightly soft at corners and for shapes much smaller than the blur.
@@ -124,17 +124,57 @@ The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL 
 
 ## Text
 
-`astra-text` is renderer-independent. It shapes and lays out text and rasterises glyphs into a CPU cache; the renderer uploads them to its atlas. The editing model (cursor, selection, word and line movement, composition ranges for IME) is also here, so that text fields in `astra-widgets` stay thin.
+`astra-text` is renderer-independent. It shapes and lays out text and rasterises glyphs into a CPU cache; the renderer uploads them to its atlases. The editing model (cursor, selection, word and line movement, composition ranges for IME) is also here, so that text fields in `astra-widgets` stay thin.
 
 ### As built in M2
 
 - **Engine.** `parley` shapes and lays out (HarfRust shaping, fontique font discovery and fallback); `swash` rasterises. Both stay behind `astra-text`'s own types. Font descriptions (`TextStyle`, `FontFamily`, `FontWeight`, `TextAlign`, `LineHeight`) are plain data in `astra-core`, so `astra-style` can define typography without depending on the engine.
 - **`FontSystem`** owns the fonts and the shaping scratch space. `FontSystem::new()` scans installed fonts; `FontSystem::without_system_fonts()` knows only registered fonts, which tests and reference renders use.
 - **`TextLayout`** is an immutable, shaped paragraph in logical pixels, independent of the display scale. Line metrics are rounded to whole logical pixels, as Qt's are. Widgets will keep their layouts and rebuild them only when text, style or width changes; the display list holds them by `Arc`, so recording text each frame costs a reference count.
-- **Rasterising.** At draw time the renderer rasterises each glyph at its physical size (`size × scale` pixels per em) into an 8-bit coverage mask. Keys include the font, glyph, size, one of four horizontal subpixel steps, and any variation or synthesis. Baselines snap to whole physical pixels, which keeps text crisp at fractional scales. Hinting is optional and off by default.
-- **Atlas.** A 1024-texel-wide R8 texture, shelf-packed, that grows in height (copying on the GPU, so entries keep their places) up to 4096 rows. If a frame needs more than fits next to the glyphs cached from earlier frames, the cache starts over and the frame is prepared again; whatever still does not fit is left out.
-- **Drawing.** A glyph is an instance whose quad sits on whole pixels; the shader reads its coverage with `textureLoad`, one texel per pixel, and multiplies the text colour. Clips and paint order work as for shapes.
-- **Not yet:** rich-text spans, ellipsis, the editing model, colour glyphs, LCD subpixel antialiasing, gamma or contrast adjustment for text, and eviction smarter than starting over.
+- **Rasterising.** At draw time the renderer rasterises each glyph at its physical size (`size × scale` pixels per em) into an 8-bit coverage mask or a premultiplied RGBA image for supported colour glyphs. Keys include the font, glyph, size, one of four horizontal subpixel steps, and any variation or synthesis. Baselines snap to whole physical pixels, which keeps text crisp at fractional scales. Hinting is optional and off by default.
+- **Atlas.** Separate 1024-texel-wide R8 and RGBA textures use shelf packing. Each grows independently up to 4096 rows. The colour texture starts with one row. Growth copies previous entries on the GPU before uploading new images. If a frame needs more than fits next to the glyphs cached from earlier frames, the cache starts over and the frame is prepared again; whatever still does not fit is left out.
+- **Drawing.** A glyph is an instance whose quad sits on whole pixels. The shader uses `textureLoad` to read a coverage mask or a colour texel. Colour glyphs preserve their own RGB and inherit text opacity. Clips and paint order work as for shapes.
+- **Not yet:** colour glyphs, LCD subpixel antialiasing, gamma or contrast adjustment for text, and eviction smarter than starting over.
+
+### Documents and chat
+
+`FontSystem::layout_spans` accepts UTF-8 byte ranges. Each paragraph shares one layout for wrapping, glyph placement and link geometry. Glyph runs carry optional foreground overrides. `TextField` and `TextArea` use the same editor and clipboard actions. The multiline editor tracks which side of a soft wrap owns the caret.
+
+`RichText`, `MarkdownView`, `CodeBlock` and `MessageList` share paragraph drawing and action handling in `astra-widgets`. The Markdown view supports headings, paragraphs, lists, emphasis, links and code. Links call an application callback. Images do not load remote content. Highlighting leaves the source used for copying intact.
+
+A conversation is a `Signal<Vec<Message>>`. Use `Signal::update` to append a user message, start an assistant message or append a chunk to its string. The list borrows the vector, lays out rows from its visible anchor and drops layouts outside the viewport. Width and style changes invalidate the cache. The demo uses `PaintCx::request_animation` to schedule the initial event, then timers to deliver chunks. It stops scheduling when the reply ends.
+
+### Application shell
+
+`Menu`, `MenuBar` and `ContextMenu` use `Dropdown` for command menus. Each column has its own selection and scroll offset. An optional text field filters top-level labels and details. A command runs with the opener’s event context so a new dialog can restore focus after the menu disappears. Combo boxes use a separate list for choosing a value.
+
+Buttons and text inputs read `loading` and `disabled` independently. Either state blocks input and removes the control from focus traversal. Explicitly disabled controls hide the spinner. `Spinner` uses the frame clock and stays still when motion is off.
+
+Keyboard focus calls `Ui::scroll_into_view`. Each ancestor can reveal the target and return its new bounds for the next viewport. Applications can also reveal a laid-out control explicitly.
+
+`SettingsDialog::open` builds a searchable sheet in a temporary scope. A section can contain any element, including a `SettingsGroup` of labelled rows. Filtering and category changes keep the child tree alive and reset the content scroll offset. Applications own persistent values and decide how to store them.
+
+The dialog layer owns a scope for temporary values. Text and choice dialogs commit on confirmation, while the settings panel accepts live controls. The search palette matches ordered characters across category and title and returns the original item index. Inactive tab pages retain their state in the tree with empty bounds.
+
+## Inspector controls
+
+`NumberField` and `Slider` bind to `Signal<f64>`. A temporary text field holds the editable string. Enter and focus loss validate the draft before applying bounds and step snapping. Changing the bound signal externally supersedes the draft. Opening and closing a field preserves the full precision of an unchanged value.
+
+`LinkedSliders` mounts an effect with the group. Locking uses the first row as the initial value. Subsequent changes propagate from the first changed row in display order. Removing the group disposes the effect. `RangeBar` binds to a single `Signal<(f64, f64)>` so dragging the whole interval publishes both endpoints together.
+
+`GradientEditor` edits a `Signal<Gradient>`. Pass a shared `Signal<usize>` to its `selection` builder and to `ColorPicker::for_stop` to edit a stop directly. A standalone picker accepts a `Signal<Color>`. The picker preserves the last hue on the grey axis. The colour dialog keeps a local draft until confirmation.
+
+Gradient stops and curve points span the unit interval with strictly increasing positions. The endpoint positions are fixed. Adding a gradient stop samples the existing ramp. The GPU interpolates straight sRGB and alpha over the original rectangle before premultiplication and clipping. `Curve::sample` supports linear and cubic Hermite interpolation. The editor uses the same tangents to draw cubic Bézier segments, limiting each slope to the smaller adjacent magnitude and flattening extrema.
+
+`XYPad` binds to `Signal<Point>` and `PointEditor` to `Signal<Vec<Point>>`. Positions span the unit square with positive Y pointing up, as in the curve editor. Points retain insertion order and may share coordinates. `VectorEditor` binds to `Signal<Vec2>` on the unit disk and preserves the direction when limiting length. All three project to screen coordinates only at the control boundary.
+
+`ArrayEditor` binds to a small `Signal<[[f32; COLS]; ROWS]>` mask. Row zero is at the top and column zero is at the left. Values range from zero to one. A stroke samples the brush intensity once and fills the cells between pointer samples in a single signal write per move. Spatial gestures restore the original value on Escape or focus loss unless the application has since replaced the value.
+
+### Property panels and paths
+
+`PropertyPanel::section` groups ordered `Property` descriptors. Each descriptor builds its control once when converted to an element. `Property::new` resolves a `PropertyValue` implementation from the signal type. Numeric, slider, interval and choice descriptors take explicit bounds or options. Custom rows receive the panel's reactive disabled state. An enclosing scroll area determines how much of the generated column is visible.
+
+`FilePathField` uses a `Signal<PathBuf>` for both direct input and browsing. The text editor converts a native path to display text, preserving the original path until the user edits the text or accepts a selection. The picker receives a `FileDialogRequest` with the current path, mode, title and extension filters. `Ui::set_file_picker` supplies the synchronous chooser. The default headless implementation cancels. `run_ui` installs the parent window's native chooser from `astra-platform`. The application decides when to read or write a selected path.
 
 ## Canvas and node graph
 
@@ -142,9 +182,23 @@ The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL 
 
 `astra-nodegraph` adds nodes, typed ports, links, groups and comments. It does not own the graph. The application provides a description of its nodes and links; gestures become edit requests (connect, disconnect, delete, move, duplicate, paste) which the application applies or rejects and then reflects back. This is what makes application-level undo, validation and persistence straightforward.
 
+The `Camera` centres a world point on the viewport. Its zoom is limited to 0.15 through 3. A missing camera signal value means automatic fit. A packed bounding volume tree indexes scene rectangles, with a separate tree for link bounds. Queries preserve insertion order for painting and topmost hit tests. During a drag the editor previews displacement, including incident links, until the application accepts a single move request. Window focus loss or Escape cancels the preview.
+
+The editor uses the same line segments for painting and picking curved links. A drop over empty space opens a picker filtered by the opposite port type. The picker keeps the original type index through category navigation and fuzzy search. The application receives a single `Edit::AddConnected` after confirmation.
+
+`Graph::fragment` extracts selected nodes, internal wires, fully selected groups and selected comments. The text clipboard uses an `astra-nodegraph/1` header followed by up to 4 MiB of JSON. The editor validates references, geometry and port compatibility before requesting a paste. Studio checks the node definitions, assigns fresh IDs and moves the fragment as a unit.
+
+Studio validates input types and acyclicity, evaluates the terrain in topological order and stores up to 100 undo states per map. Changing node positions reuses cached contour segments. Comments have independent selectable IDs. A group frame follows the union of its member rectangles.
+
 ## Viewport
 
-`astra-viewport` gives the application a rectangle in the UI and access to the same GPU device and queue the UI uses. The application renders into a texture that the UI composites as an external-texture primitive. Its redraws are scheduled separately from UI damage, so a spinning 3D view does not re-record the interface around it, and a static 3D view costs nothing.
+Enable the `viewport` feature and construct `astra::viewport::Viewport::new(label, snapshot, draw)`. The [showcase terrain](../apps/showcase/src/relief.rs) uses `on_event` for camera controls. A handled press captures the pointer. A view without an input handler stays out of keyboard traversal.
+
+The snapshot callback reads reactive values and theme colours during UI painting. Its result must implement `PartialEq + Send + Sync + 'static`. Include all inputs that affect the image. Equal snapshots keep the same `GpuLayer` handle. For animation, use `PaintCx::animate` and include time in the snapshot, or request an animation event to update the camera.
+
+The draw callback receives the snapshot and a `GpuFrame` with the UI device, queue, encoder and a single-sample target in physical pixels. Clear or fully cover the target with premultiplied sRGB values in `Rgba8Unorm`. Record commands into the supplied encoder. Astra submits the frame and composites the texture without CPU readback. Applications own pipelines, depth buffers and optional multisampling. Recreate device resources on device change and size-dependent attachments on resize.
+
+The renderer keeps one texture per visible layer slot. A change in layer identity or physical size triggers a draw. Fully clipped layers take no slot, so revealing or reordering layers can cause a redraw. `RenderStats::layers_rendered` counts application callbacks. `draw_calls` counts only UI draws, including composites.
 
 ## Platform
 
@@ -197,11 +251,41 @@ These are targets. Each is checked by a benchmark or a counter as soon as the co
 | Budget | Target | Measured |
 |---|---|---|
 | Idle | No frames and no periodic wake-ups while nothing changes | 2 frames in 10 s, both at window creation; none afterwards (`showcase --idle 10`, M1). With the widget tree: 2 frames in 4 s (`tiles --exit-after 4`, M3), and an idle `Ui::frame` visits nothing |
-| Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame | Not yet measured on the shell. On a synthetic tree of 10,101 widgets: 0.1 ms for a repaint or a column relayout, 1.2 ms for a full relayout and repaint (`astra-ui` bench `frame`, M3) |
+| Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame | The slowest p95 in the gallery benchmark was 0.276 ms for opening Settings. See the shell benchmark below. |
 | Steady-state frame | No heap allocation when painting an unchanged tree | Instance preparation reuses its buffers (unit test); the whole frame is not checked yet |
 | Draw calls | Proportional to layers × primitive kinds, independent of widget count | 1 draw call for any number of shapes (M1) |
-| Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU | Not yet: needs the canvas |
-| Cold start | First frame under 200 ms in a release build | Not measured yet. Scanning installed fonts alone takes 201 ms on the machine below; registering two bundled fonts takes 0.9 ms |
+| Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU | Run `cargo bench -p astra-nodegraph --bench navigation` for the offscreen benchmark. It includes GPU completion and excludes window presentation and application previews. |
+| Cold start | First frame under 200 ms in a release build | Two gallery runs took 296 and 595 ms to first presentation from runner startup. These samples include window and GPU setup, exclude process launch and do not control for system caches. |
+
+### Viewport benchmark
+
+Run `cargo bench -p showcase --bench viewport`. The benchmark renders the gallery's 3D View and property panel into a 1440 × 860 offscreen texture at 1× scale. It discards 10 warm-up frames and measures 100 frames per mode. Total time includes UI work, command recording, submission and waiting for GPU completion. It excludes window presentation and initial mesh construction.
+
+Apple M1 Pro, Metal, release profile, 2026-12-21.
+
+| Mode | UI p95 | Total median | Total p95 |
+|---|---:|---:|---:|
+| Composite a cached texture | 0.29 µs | 0.67 ms | 1.00 ms |
+| Orbit by dragging | 10.79 µs | 1.35 ms | 1.49 ms |
+
+The first mode forces the compositor to run for measurement. An idle window does not request these frames. The benchmark checks that each measured orbit frame runs the terrain callback once and each cached frame skips it.
+
+### Application shell benchmark
+
+Run `cargo bench -p showcase --bench shell`. The benchmark builds the gallery with system fonts and a 1440 × 860 logical window. Each sample measures input dispatch, reactive updates, layout, paint recording and display list assembly. GPU work, presentation and the time to reach the final animation frame are outside the measurement.
+
+Apple M1 Pro, release profile, 100 samples per operation, 2026-12-21.
+
+| Operation | Median | p95 |
+|---|---:|---:|
+| Idle | < 0.001 ms | < 0.001 ms |
+| Switch tab | 0.066 ms | 0.107 ms |
+| Drag splitter | 0.094 ms | 0.136 ms |
+| Open menu | 0.032 ms | 0.034 ms |
+| Open settings | 0.181 ms | 0.276 ms |
+| Resize window | 0.031 ms | 0.082 ms |
+
+The benchmark checks that a settled shell requests no frame and has no pending timer. For a windowed check, `cargo run -p showcase --release -- --gallery --idle 5` prints the frame count and first and last presentation times. Pointer motion and window events can request more frames.
 
 ### Renderer benchmarks
 
@@ -255,6 +339,8 @@ Each is evaluated and pinned, with `cargo add`, in the milestone that first need
 | Text shaping and layout | `parley` 0.14 and `swash` 0.2 (in use; chosen over `cosmic-text` by the M2 spike) | M2 |
 | Path tessellation | `lyon` | M1 or M4 |
 | Clipboard | `arboard` | M4 |
-| Native file dialogs | `rfd` | M5 |
+| Graph clipboard fragments | `serde` and `serde_json` | M6 |
+| Password grapheme boundaries | `unicode-segmentation` | M4 |
+| Native file dialogs | `rfd` | M7 |
 | Accessibility bridge | `accesskit` | M8 |
 | Theme serialization | `serde`, optional | M4 |

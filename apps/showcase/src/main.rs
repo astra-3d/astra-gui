@@ -1,6 +1,6 @@
 //! The Astra showcase.
 //!
-//! Three views. The studio, a small terrain tool in Astra's own look, whose inspector
+//! Four views. The chat demo streams local replies. The studio, a small terrain tool in Astra's own look, whose inspector
 //! reshapes the map as it is used. The gallery, every standard widget in its states. And
 //! the replica, the Hesiod-parity demo described in `docs/hesiod-gui-reference.md`: its
 //! property panel is built from Astra widgets in the reference look, and the rest is
@@ -11,11 +11,12 @@
 //! showcase --frames N                        open a window, exit after N frames
 //! showcase --idle SECONDS                    open a window, leave it alone, then exit and
 //!                                            report how many frames were drawn
-//! showcase --screenshot out.png [--size 1918x1031] [--scale 1] [--click X,Y]...
+//! showcase --screenshot out.png [--size 1918x1031] [--scale 1] [--click X,Y]... [--hover X,Y]
 //!                                            render offscreen to a PNG, no window; each
 //!                                            --click first clicks at a logical point,
-//!                                            for example to capture an open popup
+//!                                            then --hover moves the pointer once
 //!
+//! --chat                                     show the chat demo instead
 //! --gallery                                  show the widget gallery instead
 //! --replica                                  show the Hesiod replica instead
 //! --light                                    use the light theme
@@ -23,7 +24,9 @@
 //!
 //! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
 
+mod chat;
 mod gallery;
+mod relief;
 mod shell;
 mod studio;
 mod terrain;
@@ -48,12 +51,13 @@ const FONTS: [&[u8]; 2] = [
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum View {
     Studio,
+    Chat,
     Gallery,
     Replica,
 }
 
 impl View {
-    /// Astra's look in the system's interface font, or Hesiod's theme in its own font.
+    /// The selected view's palette and typography.
     fn theme(self, light: bool) -> Theme {
         match (self, light) {
             (View::Replica, false) => {
@@ -62,16 +66,21 @@ impl View {
             (View::Replica, true) => {
                 Theme::reference_light().with_font_family(FontFamily::named("Noto Sans"))
             }
+            (View::Chat, _) => chat::theme(light),
             (_, false) => Theme::dark(),
             (_, true) => Theme::light(),
         }
     }
 
     fn fonts(self) -> FontSystem {
-        if self == View::Replica {
-            bundled_fonts()
-        } else {
-            FontSystem::new()
+        match self {
+            View::Replica => bundled_fonts(),
+            View::Chat => {
+                let mut fonts = FontSystem::new();
+                chat::register_font(&mut fonts);
+                fonts
+            }
+            View::Studio | View::Gallery => FontSystem::new(),
         }
     }
 
@@ -83,8 +92,9 @@ impl View {
 
     fn root(self, light: bool) -> astra::ui::Element {
         match self {
-            View::Studio => studio::root(&mut self.fonts(), &self.theme(light)),
-            View::Gallery => gallery::root(),
+            View::Studio => studio::root(&self.theme(light)),
+            View::Chat => chat::root(),
+            View::Gallery => gallery::root(light),
             View::Replica => shell::Shell::new(&mut bundled_fonts()).into_root(),
         }
     }
@@ -116,6 +126,7 @@ struct Args {
     frames: Option<u64>,
     idle: Option<f64>,
     clicks: Vec<Point>,
+    hover: Option<Point>,
     view: View,
     light: bool,
     window_buttons: bool,
@@ -129,6 +140,7 @@ fn parse_args() -> Result<Args, String> {
         frames: None,
         idle: None,
         clicks: Vec::new(),
+        hover: None,
         view: View::Studio,
         light: false,
         window_buttons: false,
@@ -171,23 +183,28 @@ fn parse_args() -> Result<Args, String> {
                 }
                 args.idle = Some(secs);
             }
-            "--click" => {
+            "--click" | "--hover" => {
                 let v = value()?;
                 let point = v
                     .split_once(',')
                     .and_then(|(x, y)| Some(Point::new(x.parse().ok()?, y.parse().ok()?)))
-                    .ok_or_else(|| format!("--click expects X,Y, got {v}"))?;
-                args.clicks.push(point);
+                    .ok_or_else(|| format!("{arg} expects X,Y, got {v}"))?;
+                if arg == "--hover" {
+                    args.hover = Some(point)
+                } else {
+                    args.clicks.push(point)
+                }
             }
+            "--chat" => args.view = View::Chat,
             "--gallery" => args.view = View::Gallery,
             "--replica" => args.view = View::Replica,
             "--light" => args.light = true,
             "--window-buttons" => args.window_buttons = true,
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
-                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]... \
+                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]... [--hover X,Y] \
                             [--window-buttons]] \
-                            [--gallery | --replica] [--light]"
+                            [--chat | --gallery | --replica] [--light]"
                     .into());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -241,7 +258,7 @@ fn windowed(args: &Args) -> Result<(), String> {
             size: Size::new(1440.0, 860.0),
             min_size: Some(Size::new(800.0, 500.0)),
             resizable: true,
-            custom_title_bar: view == View::Studio,
+            custom_title_bar: matches!(view, View::Studio | View::Chat | View::Gallery),
         },
         ui_scale,
         background: view.background(light),
@@ -254,6 +271,11 @@ fn windowed(args: &Args) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
     println!("frames presented: {}", report.frames);
+    if idle.is_some()
+        && let (Some(first), Some(last)) = (report.first_present, report.last_present)
+    {
+        println!("first presentation {first:.2?}, last presentation {last:.2?} after startup");
+    }
     Ok(())
 }
 
@@ -286,6 +308,10 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
         let start = std::time::Instant::now();
         ui.frame(std::time::Duration::ZERO);
         click_frame = Some(start.elapsed().as_secs_f64());
+    }
+    if let Some(point) = args.hover {
+        ui.handle_input(InputEvent::PointerMove(point));
+        ui.frame(std::time::Duration::ZERO);
     }
     // Late enough for transitions to end, too early for tooltips or a blinking caret.
     let (list, _) = ui.frame(std::time::Duration::from_millis(450));

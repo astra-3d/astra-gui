@@ -21,6 +21,9 @@ pub(crate) const KIND_SHADOW: f32 = 1.0;
 pub(crate) const KIND_GLYPH: f32 = 2.0;
 /// Instance kind: a line with round ends.
 pub(crate) const KIND_LINE: f32 = 3.0;
+/// Two straight RGBA stops, premultiplied after interpolation in the shader.
+const KIND_GRADIENT: f32 = 4.;
+const KIND_LAYER: f32 = 5.;
 
 /// How far beyond the Gaussian's standard deviation a shadow is drawn. Past three standard
 /// deviations the shadow is below 0.2% of its peak opacity, invisible in 8-bit output.
@@ -39,9 +42,9 @@ pub(crate) struct Instance {
     pub shape: [f32; 4],
     /// Corner radii `[top_left, top_right, bottom_right, bottom_left]`.
     pub radii: [f32; 4],
-    /// Fill colour, premultiplied. The text colour for a glyph.
+    /// Premultiplied fill or text, or the straight first stop for a gradient.
     pub fill: [f32; 4],
-    /// Border colour, premultiplied.
+    /// Premultiplied border or the straight second stop for a gradient.
     pub border_color: [f32; 4],
     /// `[border width, shadow sigma, kind, unused]`. For a line, the first is half its
     /// thickness.
@@ -76,6 +79,8 @@ pub struct PrepareStats {
 #[derive(Debug, Default)]
 pub(crate) struct Prepared {
     pub instances: Vec<Instance>,
+    /// Visible layers in composite order and their instance offsets.
+    pub layers: Vec<(u32, crate::GpuLayer)>,
     clips: Vec<Clip>,
     /// Set when a glyph did not fit in the atlas at its maximum size and was left out.
     pub atlas_full: bool,
@@ -92,6 +97,7 @@ pub(crate) fn prepare(
     out: &mut Prepared,
 ) -> PrepareStats {
     out.instances.clear();
+    out.layers.clear();
     out.clips.clear();
     out.atlas_full = false;
     let mut stats = PrepareStats::default();
@@ -114,13 +120,22 @@ pub(crate) fn prepare(
                 let area = Rect::from_origin_size(origin, layout.size())
                     .inflate(margin, margin)
                     .scale(scale);
-                if color.a <= 0.0 || !area.overlaps(clip.rect) {
+                if !area.overlaps(clip.rect)
+                    || (color.a <= 0.0
+                        && !layout
+                            .glyph_runs()
+                            .any(|run| run.color().is_some_and(|c| c.a > 0.0)))
+                {
                     stats.culled += 1;
                     continue;
                 }
-                let fill = color.premultiplied();
                 let steps = f32::from(SUBPIXEL_STEPS);
                 for run in layout.glyph_runs() {
+                    let ink = run.color().unwrap_or(color);
+                    if ink.a <= 0.0 {
+                        continue;
+                    }
+                    let fill = ink.premultiplied();
                     let ppem = run.font_size() * scale;
                     for g in run.glyphs() {
                         // Baselines snap to whole pixels; x keeps a subpixel step.
@@ -150,13 +165,53 @@ pub(crate) fn prepare(
                             radii: [0.0; 4],
                             fill,
                             border_color: [0.0; 4],
-                            params: [0.0, 0.0, KIND_GLYPH, 0.0],
+                            params: [0.0, 0.0, KIND_GLYPH, f32::from(glyph.color)],
                             clip: rect_array(clip.rect),
                             clip_radii: clip.radii.to_array(),
                         });
                         stats.glyphs += 1;
                     }
                 }
+            }
+            Command::Layer { rect, ref layer } => {
+                let shape = rect.scale(scale).round();
+                let bounds = shape.intersect(clip.rect);
+                if bounds.is_empty() || !shape.width().is_finite() || !shape.height().is_finite() {
+                    stats.culled += 1;
+                    continue;
+                }
+                out.layers.push((out.instances.len() as u32, layer.clone()));
+                out.instances.push(Instance {
+                    bounds: rect_array(bounds),
+                    shape: rect_array(shape),
+                    params: [0., 0., KIND_LAYER, 0.],
+                    clip: rect_array(clip.rect),
+                    clip_radii: clip.radii.to_array(),
+                    ..Instance::zeroed()
+                });
+            }
+            Command::Gradient {
+                rect,
+                start,
+                end,
+                vertical,
+            } => {
+                let shape = snap(rect.scale(scale));
+                let bounds = shape.intersect(clip.rect);
+                if bounds.is_empty() || (start.a <= 0. && end.a <= 0.) {
+                    stats.culled += 1;
+                    continue;
+                }
+                out.instances.push(Instance {
+                    bounds: rect_array(bounds),
+                    shape: rect_array(shape),
+                    radii: [0.; 4],
+                    fill: [start.r, start.g, start.b, start.a],
+                    border_color: [end.r, end.g, end.b, end.a],
+                    params: [0., 0., KIND_GRADIENT, f32::from(vertical)],
+                    clip: rect_array(clip.rect),
+                    clip_radii: clip.radii.to_array(),
+                });
             }
             Command::Line {
                 from,

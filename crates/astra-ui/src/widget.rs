@@ -81,6 +81,12 @@ pub trait Widget: Any {
         }
     }
 
+    /// Reveal a descendant within this viewport. Scroll containers return the
+    /// target's new window coordinates so enclosing containers can follow it.
+    fn reveal(&mut self, _viewport: Rect, target: Rect) -> Rect {
+        target
+    }
+
     /// Records how the widget looks into `cx`, below its children.
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let _ = cx;

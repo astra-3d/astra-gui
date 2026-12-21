@@ -18,7 +18,7 @@ pub struct NavItem {
     name: Prop<String>,
     note: Option<Prop<String>>,
     selected: Prop<bool>,
-    on_click: Box<dyn FnMut()>,
+    on_click: Box<dyn FnMut(&mut EventCx<'_>)>,
     cancelled: bool,
     name_cache: TextCache,
     note_cache: TextCache,
@@ -27,7 +27,15 @@ pub struct NavItem {
 
 impl NavItem {
     /// A row named `name` that calls `on_click` when activated.
-    pub fn new(name: impl Into<Prop<String>>, on_click: impl FnMut() + 'static) -> Self {
+    pub fn new(name: impl Into<Prop<String>>, mut on_click: impl FnMut() + 'static) -> Self {
+        Self::with_context(name, move |_| on_click())
+    }
+
+    /// An action that can open a menu or dialog through the event context.
+    pub fn with_context(
+        name: impl Into<Prop<String>>,
+        on_click: impl FnMut(&mut EventCx<'_>) + 'static,
+    ) -> Self {
         Self {
             icon: None,
             name: name.into(),
@@ -159,7 +167,7 @@ impl Widget for NavItem {
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
         match click(cx, event, &mut self.cancelled) {
             Click::Activated => {
-                (self.on_click)();
+                (self.on_click)(cx);
                 Propagation::Stop
             }
             Click::Handled => Propagation::Stop,

@@ -162,6 +162,14 @@ impl PaintCx<'_> {
         self.ui.elapsed
     }
 
+    /// Deliver an animation event before the next frame. Useful for starting
+    /// a timed sequence in response to a change observed while painting.
+    pub fn request_animation(&mut self) {
+        if !self.ui.animating.contains(&self.id) {
+            self.ui.animating.push(self.id);
+        }
+    }
+
     /// Paints the widget again in the next frame, for a transition in progress. Ask on
     /// every frame the transition runs; stop asking when it settles.
     pub fn animate(&mut self) {
@@ -284,6 +292,23 @@ impl EventCx<'_> {
         self.ui.timers.retain(|&(_, _, t)| t != timer);
     }
 
+    /// Start the window's short interval for immediately showing adjacent tooltips.
+    pub fn tooltip_left(&mut self) {
+        self.ui.tooltip_until = self
+            .elapsed()
+            .saturating_add(self.styles().theme.motion.tooltip_grace);
+    }
+
+    /// Wait for a resting pointer unless another tooltip just closed.
+    #[must_use]
+    pub fn tooltip_delay(&self) -> Duration {
+        if self.elapsed() < self.ui.tooltip_until {
+            Duration::ZERO
+        } else {
+            self.styles().theme.motion.tooltip_delay
+        }
+    }
+
     /// Opens a transient layer, such as a tooltip, and returns its root: drawn above
     /// everything, invisible to the pointer and to focus traversal, and closed by any
     /// press, key or scroll.
@@ -295,6 +320,14 @@ impl EventCx<'_> {
     #[must_use]
     pub fn pointer(&self) -> Option<astra_core::Point> {
         self.ui.pointer
+    }
+
+    /// Ask the host to choose a path. Returns None on cancellation.
+    pub fn pick_path(
+        &mut self,
+        request: &astra_core::FileDialogRequest,
+    ) -> Option<std::path::PathBuf> {
+        (self.ui.file_picker)(request)
     }
 
     /// The clipboard's text, if it holds text.
@@ -319,6 +352,12 @@ impl EventCx<'_> {
     #[must_use]
     pub fn is_pointer_captured(&self) -> bool {
         self.ui.capture.is_some()
+    }
+
+    /// Borrow the event context of a live widget. A popup can run a command
+    /// on behalf of its opener so a new layer returns focus to that opener.
+    pub fn for_widget(&mut self, id: WidgetId) -> Option<EventCx<'_>> {
+        self.ui.contains(id).then_some(EventCx { ui: self.ui, id })
     }
 
     /// Gives keyboard focus to `id`, or clears it, once the current event is handled.

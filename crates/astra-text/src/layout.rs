@@ -11,7 +11,7 @@ use crate::LayoutOptions;
 /// the text, style or width changes; the display list shares it by `Arc`, so drawing it
 /// again costs nothing to set up.
 pub struct TextLayout {
-    pub(crate) inner: parley::Layout<()>,
+    pub(crate) inner: parley::Layout<Option<astra_core::Color>>,
     size: Size,
     first_baseline: f32,
 }
@@ -30,7 +30,7 @@ pub struct RunFont<'a> {
 /// A run of glyphs that share a font and size.
 #[derive(Clone)]
 pub struct GlyphRun<'a> {
-    run: parley::GlyphRun<'a, ()>,
+    run: parley::GlyphRun<'a, Option<astra_core::Color>>,
 }
 
 /// One glyph, positioned at its baseline origin.
@@ -45,7 +45,10 @@ pub struct PositionedGlyph {
 }
 
 impl TextLayout {
-    pub(crate) fn new(inner: parley::Layout<()>, options: LayoutOptions) -> Self {
+    pub(crate) fn new(
+        inner: parley::Layout<Option<astra_core::Color>>,
+        options: LayoutOptions,
+    ) -> Self {
         // An aligned layout occupies its whole alignment box; otherwise its widest line.
         let width = match options.max_width {
             Some(w) if w.is_finite() && options.align != TextAlign::Start => w.max(inner.width()),
@@ -126,6 +129,12 @@ impl std::fmt::Debug for TextLayout {
 }
 
 impl<'a> GlyphRun<'a> {
+    /// Span foreground, or the display list's default when absent.
+    #[must_use]
+    pub fn color(&self) -> Option<astra_core::Color> {
+        self.run.style().brush
+    }
+
     /// The font the run is set in.
     #[must_use]
     pub fn font(&self) -> RunFont<'a> {

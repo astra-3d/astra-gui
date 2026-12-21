@@ -29,6 +29,10 @@ pub enum Movement {
     LineStart,
     /// To the end of the line.
     LineEnd,
+    /// One visual line up.
+    Up,
+    /// One visual line down.
+    Down,
 }
 
 /// What an edit did, for merging consecutive edits into one undo step.
@@ -54,7 +58,7 @@ struct Composition {
     cursor: Option<usize>,
 }
 
-/// Single-line plain text being edited: the text, a selection, undo and redo, and an input
+/// Plain text being edited: the text, a selection, undo and redo, and an input
 /// method's composition.
 ///
 /// ```
@@ -69,6 +73,9 @@ struct Composition {
 /// ```
 #[derive(Clone, Debug, Default)]
 pub struct TextEditor {
+    multiline: bool,
+    // A soft wrap gives the same byte offset two visual positions.
+    upstream: bool,
     text: String,
     anchor: usize,
     focus: usize,
@@ -81,10 +88,20 @@ pub struct TextEditor {
 impl TextEditor {
     /// An editor holding `text`, with the caret at the end.
     pub fn new(text: impl Into<String>) -> Self {
-        let text = sanitize(text.into());
+        Self::build(text.into(), false)
+    }
+
+    /// An editor that preserves line breaks and normalizes CRLF to LF.
+    pub fn multiline(text: impl Into<String>) -> Self {
+        Self::build(text.into(), true)
+    }
+
+    fn build(text: String, multiline: bool) -> Self {
+        let text = sanitize(text, multiline);
         let end = text.len();
         Self {
             text,
+            multiline,
             anchor: end,
             focus: end,
             ..Self::default()
@@ -100,7 +117,7 @@ impl TextEditor {
     /// Replaces the whole text, as when the application sets it. Clears the history and
     /// any composition and puts the caret at the end.
     pub fn set_text(&mut self, text: impl Into<String>) {
-        *self = Self::new(text);
+        *self = Self::build(text.into(), self.multiline);
     }
 
     /// The selected range, start before end; empty when it is just a caret.
@@ -132,6 +149,7 @@ impl TextEditor {
     pub fn select(&mut self, anchor: usize, focus: usize) {
         self.anchor = self.boundary(anchor);
         self.focus = self.boundary(focus);
+        self.upstream = false;
         self.last_edit = None;
     }
 
@@ -140,11 +158,10 @@ impl TextEditor {
         self.select(0, self.text.len());
     }
 
-    /// Types `text` over the selection. Line breaks become spaces, since the editor is
-    /// single-line. Consecutive typing is one undo step, broken where a space follows a
+    /// Types `text` over the selection. Single-line editors replace line breaks with spaces. Consecutive typing is one undo step, broken where a space follows a
     /// word, so undo takes back a word at a time.
     pub fn insert(&mut self, text: &str) {
-        let text = sanitize(text.to_owned());
+        let text = sanitize(text.to_owned(), self.multiline);
         if text.is_empty() && self.selection().is_empty() {
             return;
         }
@@ -212,6 +229,8 @@ impl TextEditor {
             Movement::WordRight => selection.next_visual_word(l, extend),
             Movement::LineStart => selection.line_start(l, extend),
             Movement::LineEnd => selection.line_end(l, extend),
+            Movement::Up => selection.previous_line(l, extend),
+            Movement::Down => selection.next_line(l, extend),
         };
         let anchor = if extend {
             self.anchor
@@ -219,14 +238,17 @@ impl TextEditor {
             moved.focus().index()
         };
         self.select(anchor, moved.focus().index());
+        self.upstream = moved.focus().affinity() == Affinity::Upstream;
     }
 
     /// Puts the caret at `point`, relative to the layout's top-left corner, or with
     /// `extend` moves the selection's focus there.
     pub fn click(&mut self, layout: &TextLayout, point: Point, extend: bool) {
-        let index = layout.index_at(point);
+        let cursor = Cursor::from_point(&layout.inner, point.x, point.y);
+        let index = cursor.index();
         let anchor = if extend { self.anchor } else { index };
         self.select(anchor, index);
+        self.upstream = cursor.affinity() == Affinity::Upstream;
     }
 
     /// Selects the word at `point`, as a double click does.
@@ -378,6 +400,7 @@ impl TextEditor {
         self.text = snapshot.text;
         self.anchor = snapshot.anchor;
         self.focus = snapshot.focus;
+        self.upstream = false;
         self.composition = None;
         self.last_edit = None;
     }
@@ -391,13 +414,14 @@ impl TextEditor {
         let caret = range.start + with.len();
         self.anchor = caret;
         self.focus = caret;
+        self.upstream = false;
         self.last_edit = Some(kind);
     }
 
     fn delete_toward(
         &mut self,
         layout: &TextLayout,
-        to: impl Fn(Cursor, &parley::Layout<()>) -> usize,
+        to: impl Fn(Cursor, &parley::Layout<Option<astra_core::Color>>) -> usize,
     ) {
         let mut range = self.selection();
         if range.is_empty() {
@@ -414,22 +438,41 @@ impl TextEditor {
         }
     }
 
+    fn affinity(&self) -> Affinity {
+        if self.upstream && self.multiline && !self.is_composing() {
+            Affinity::Upstream
+        } else {
+            Affinity::Downstream
+        }
+    }
+
+    /// The display caret, preserving the visual side of a soft line break.
+    #[must_use]
+    pub fn caret_rect(&self, layout: &TextLayout, width: f32) -> Rect {
+        layout.caret_with_affinity(self.display_caret(), width, self.affinity())
+    }
+
     fn parley_selection(&self, layout: &TextLayout) -> Selection {
         let l = &layout.inner;
         Selection::new(
             Cursor::from_byte_index(l, self.anchor, Affinity::Downstream),
-            Cursor::from_byte_index(l, self.focus, Affinity::Downstream),
+            Cursor::from_byte_index(l, self.focus, self.affinity()),
         )
     }
 }
 
-/// One line: line breaks and other control characters become spaces or go.
-fn sanitize(text: String) -> String {
+fn sanitize(text: String, multiline: bool) -> String {
     if !text.chars().any(char::is_control) {
         return text;
     }
+    let text = if multiline {
+        text.replace("\r\n", "\n").replace('\r', "\n")
+    } else {
+        text
+    };
     text.chars()
         .filter_map(|c| match c {
+            '\n' if multiline => Some('\n'),
             '\n' | '\r' | '\t' => Some(' '),
             c if c.is_control() => None,
             c => Some(c),
@@ -448,7 +491,11 @@ impl TextLayout {
     /// as its line, relative to the layout's top-left corner.
     #[must_use]
     pub fn caret_rect(&self, index: usize, width: f32) -> Rect {
-        let cursor = Cursor::from_byte_index(&self.inner, index, Affinity::Downstream);
+        self.caret_with_affinity(index, width, Affinity::Downstream)
+    }
+
+    fn caret_with_affinity(&self, index: usize, width: f32, affinity: Affinity) -> Rect {
+        let cursor = Cursor::from_byte_index(&self.inner, index, affinity);
         let b = cursor.geometry(&self.inner, width);
         Rect::new(b.x0 as f32, b.y0 as f32, b.x1 as f32, b.y1 as f32)
     }

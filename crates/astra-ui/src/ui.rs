@@ -1,12 +1,13 @@
 //! The widget tree and the frame pipeline: routing input, layout, paint.
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
 use astra_core::{
-    CursorIcon, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size, WindowAction,
-    WindowChrome,
+    CursorIcon, FileDialogRequest, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size,
+    WindowAction, WindowChrome,
 };
 use astra_layout::SizeHint;
 use astra_reactive::{Scope, Signal, Tracker, signal};
@@ -17,6 +18,8 @@ use astra_text::FontSystem;
 use crate::context::{ArrangeCx, EventCx, MeasureCx, PaintCx};
 use crate::event::{Event, InputEvent, KeyEvent};
 use crate::widget::{Element, Propagation, Role, Widget};
+
+type FilePicker = Box<dyn FnMut(&FileDialogRequest) -> Option<PathBuf>>;
 
 /// Identifies a widget in a [`Ui`]. Stays valid until the widget is removed; a removed
 /// widget's id is never reused for another widget.
@@ -132,11 +135,13 @@ pub struct Ui {
     /// Layers that close on any press, key or scroll and take no pointer or focus, such
     /// as tooltips. Also listed in `layers`.
     pub(crate) transient: Vec<WidgetId>,
+    pub(crate) tooltip_until: Duration,
     /// Running timers: when each runs out, whose it is, and its id.
     pub(crate) timers: Vec<(Duration, WidgetId, crate::event::TimerId)>,
     pub(crate) next_timer_id: u64,
     /// The last press: when, where, which button and how many in the series.
     last_click: Option<(Duration, Point, PointerButton, u8)>,
+    pub(crate) file_picker: FilePicker,
     pub(crate) clipboard: Box<dyn crate::Clipboard>,
     /// The focused widget's caret area while it takes text input, for the input method.
     pub(crate) text_input: Option<(WidgetId, Rect)>,
@@ -187,9 +192,11 @@ impl Ui {
             repaint_next: Vec::new(),
             pending_close: Vec::new(),
             transient: Vec::new(),
+            tooltip_until: Duration::ZERO,
             timers: Vec::new(),
             next_timer_id: 0,
             last_click: None,
+            file_picker: Box::new(|_| None),
             clipboard: Box::new(crate::MemoryClipboard::default()),
             text_input: None,
             cursor: CursorIcon::Default,
@@ -510,6 +517,15 @@ impl Ui {
         clicks
     }
 
+    /// Supply the path chooser for this tree. The window runner installs a native
+    /// chooser. A headless tree treats requests as cancelled until configured.
+    pub fn set_file_picker(
+        &mut self,
+        picker: impl FnMut(&FileDialogRequest) -> Option<PathBuf> + 'static,
+    ) {
+        self.file_picker = Box::new(picker);
+    }
+
     /// Uses `clipboard` for copy and paste, instead of the in-memory one a `Ui` starts
     /// with. The application runner installs the operating system's clipboard.
     pub fn set_clipboard(&mut self, clipboard: Box<dyn crate::Clipboard>) {
@@ -611,6 +627,10 @@ impl Ui {
     pub fn frame(&mut self, elapsed: Duration) -> (&DisplayList, FrameStats) {
         let mut stats = FrameStats::default();
         self.set_time(elapsed);
+        // Reuse the assembled list without building any temporary traversal vectors.
+        if self.pending_focus.is_none() && !self.needs_frame() {
+            return (&self.list, stats);
+        }
         self.close_pending_layers();
         self.fire_timers();
         for id in std::mem::take(&mut self.repaint_next) {
@@ -962,6 +982,25 @@ impl Ui {
         if let Some(new) = next {
             self.mark_paint(new);
             self.dispatch_to(new, &Event::FocusIn);
+            if self.keyboard_led {
+                self.scroll_into_view(new);
+            }
+        }
+    }
+
+    /// Ask each enclosing scroll container, innermost first, to reveal a
+    /// laid-out widget. The new positions take effect on the next frame.
+    pub fn scroll_into_view(&mut self, id: WidgetId) {
+        let Some(mut target) = self.rect(id).filter(|r| !r.is_empty()) else {
+            return;
+        };
+        let mut parent = self.parent(id);
+        while let Some(p) = parent {
+            let Some(node) = self.node_mut(p) else { break };
+            if let Some(widget) = node.widget.as_mut() {
+                target = widget.reveal(node.rect, target);
+            }
+            parent = node.parent;
         }
     }
 
@@ -1020,6 +1059,7 @@ impl Ui {
                 | InputEvent::WindowFocusLost
         );
         if dismisses {
+            self.tooltip_until = Duration::ZERO;
             for layer in std::mem::take(&mut self.transient) {
                 self.remove(layer);
             }
@@ -1140,8 +1180,15 @@ impl Ui {
             }
             InputEvent::WindowFocusLost => {
                 self.modifiers = Modifiers::NONE;
-                if let Some(captured) = self.capture.take() {
-                    self.mark_paint(captured);
+                let captured = self.capture.take();
+                if let Some(id) = captured {
+                    self.dispatch_to(id, &Event::WindowFocusLost);
+                    self.mark_paint(id);
+                }
+                if let Some(id) = self.focus
+                    && Some(id) != captured
+                {
+                    self.dispatch_to(id, &Event::WindowFocusLost);
                 }
             }
         }

@@ -79,6 +79,12 @@ impl From<String> for Prop<String> {
     }
 }
 
+impl From<f64> for Prop<f64> {
+    fn from(value: f64) -> Self {
+        Prop::Fixed(value)
+    }
+}
+
 impl From<bool> for Prop<bool> {
     fn from(value: bool) -> Self {
         Prop::Fixed(value)
@@ -88,6 +94,7 @@ impl From<bool> for Prop<bool> {
 /// Laid-out text, kept until the text or its style changes.
 #[derive(Debug, Default)]
 pub struct TextCache {
+    wrap_width: Option<f32>,
     entry: Option<(String, TextStyle, Arc<TextLayout>)>,
     /// The text cut to a width it does not fit in, and that width.
     elided: Option<(f32, Arc<TextLayout>)>,
@@ -101,13 +108,33 @@ impl TextCache {
         text: &str,
         style: &TextStyle,
     ) -> Arc<TextLayout> {
+        self.get_wrapped(fonts, text, style, None)
+    }
+
+    /// Reflow only when the available width, text or font changes.
+    pub fn get_wrapped(
+        &mut self,
+        fonts: &mut FontSystem,
+        text: &str,
+        style: &TextStyle,
+        width: Option<f32>,
+    ) -> Arc<TextLayout> {
         if let Some((t, s, layout)) = &self.entry
+            && self.wrap_width == width
             && t == text
             && s == style
         {
             return Arc::clone(layout);
         }
-        let layout = Arc::new(fonts.layout(text, style, LayoutOptions::default()));
+        self.wrap_width = width;
+        let layout = Arc::new(fonts.layout(
+            text,
+            style,
+            LayoutOptions {
+                max_width: width,
+                ..Default::default()
+            },
+        ));
         self.entry = Some((text.to_owned(), style.clone(), Arc::clone(&layout)));
         self.elided = None;
         layout

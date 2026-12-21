@@ -138,6 +138,12 @@ impl Icon {
         Curve([(9.5, 6.0), (14.5, 6.0), (14.5, 13.0), (9.5, 13.0)]),
         Lines(&[(9.5, 13.0), (6.5, 13.0)]),
     ]);
+    pub const REDO: Icon = Icon::new(&[
+        Lines(&[(10.5, 3.0), (13.5, 6.0), (10.5, 9.0)]),
+        Lines(&[(13.5, 6.0), (6.5, 6.0)]),
+        Curve([(6.5, 6.0), (1.5, 6.0), (1.5, 13.0), (6.5, 13.0)]),
+        Lines(&[(6.5, 13.0), (9.5, 13.0)]),
+    ]);
     pub const DICE: Icon = Icon::new(&[
         Box((2.5, 2.5), (11.0, 11.0), 2.5),
         Dot((5.6, 5.6), 0.95),
@@ -175,7 +181,7 @@ impl Icon {
 
 impl Icon {
     /// Every icon of the set with its name, for galleries and pickers.
-    pub const ALL: [(&'static str, Icon); 29] = [
+    pub const ALL: [(&'static str, Icon); 30] = [
         ("Plus", Self::PLUS),
         ("Close", Self::CLOSE),
         ("Check", Self::CHECK),
@@ -198,6 +204,7 @@ impl Icon {
         ("Sun", Self::SUN),
         ("Moon", Self::MOON),
         ("Undo", Self::UNDO),
+        ("Redo", Self::REDO),
         ("Dice", Self::DICE),
         ("Peaks", Self::PEAKS),
         ("Graph", Self::GRAPH),

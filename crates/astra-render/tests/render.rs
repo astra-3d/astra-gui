@@ -295,3 +295,100 @@ fn gallery_scene_renders_at_fractional_scale() {
     };
     assert_eq!((img.width, img.height), (500, 300));
 }
+
+#[test]
+fn gradient_clipping_keeps_original_span_and_interpolates_before_blending() {
+    let mut list = DisplayList::new();
+    let area = Rect::from_xywh(0., 0., 101., 21.);
+    list.push_clip(Rect::from_xywh(40., 0., 50., 21.));
+    list.horizontal_gradient(area, Color::BLACK, Color::WHITE);
+    list.pop_clip();
+    list.vertical_gradient(
+        Rect::from_xywh(0., 21., 101., 21.),
+        Color::TRANSPARENT,
+        Color::WHITE,
+    );
+    let Some(image) = render("gradients", &list, 101, 42, 1.) else {
+        return;
+    };
+    assert_close(image.pixel(39, 10), BG, 1, "clipped");
+    assert_close(
+        image.pixel(50, 10),
+        Color::BLACK.mix(Color::WHITE, 0.5),
+        1,
+        "horizontal midpoint",
+    );
+    assert_close(
+        image.pixel(50, 31),
+        BG.mix(Color::BLACK.mix(Color::WHITE, 0.5), 0.5),
+        2,
+        "vertical midpoint",
+    );
+}
+
+#[test]
+fn gpu_layers_preserve_order_clips_and_cached_pixels() {
+    use astra_render::GpuLayer;
+    let Some(gpu) = gpu() else {
+        return;
+    };
+    let mut guard = gpu.lock().unwrap_or_else(|e| e.into_inner());
+    let Gpu { context, renderer } = &mut *guard;
+    let layer = |red| {
+        GpuLayer::new(move |frame| {
+            let _pass = frame
+                .encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: frame.target.view,
+                        depth_slice: None,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color {
+                                r: red,
+                                g: 0.,
+                                b: 1. - red,
+                                a: 1.,
+                            }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                });
+        })
+    };
+    let a = layer(1.);
+    let mut list = DisplayList::new();
+    list.fill_rect(Rect::new(0., 0., 30., 30.), Color::WHITE);
+    list.push_rounded_clip(Rect::new(3., 3., 27., 27.), 8.);
+    list.layer(Rect::new(0., 0., 30., 30.), a.clone());
+    list.layer(Rect::new(15., 0., 30., 30.), layer(0.));
+    list.pop_clip();
+    list.fill_rect(Rect::new(12., 12., 18., 18.), Color::BLACK);
+    list.layer(Rect::new(32., 32., 64., 64.), layer(0.));
+    let mut render = |list: &DisplayList, scale: f32| {
+        renderer
+            .render_to_image(
+                context,
+                list,
+                (30. * scale) as u32,
+                (30. * scale) as u32,
+                scale,
+                BG,
+            )
+            .unwrap()
+    };
+    let (image, stats) = render(&list, 1.);
+    assert_eq!(stats.layers_rendered, 2);
+    assert_eq!(stats.draw_calls, 4);
+    assert_eq!(image.pixel(3, 3), [255; 4]);
+    assert_eq!(image.pixel(6, 15), [255, 0, 0, 255]);
+    assert_eq!(image.pixel(20, 15), [0, 0, 255, 255]);
+    assert_eq!(image.pixel(15, 15), [0, 0, 0, 255]);
+    let (again, stats) = render(&list.clone(), 1.);
+    assert_eq!(again.pixels, image.pixels);
+    assert_eq!(stats.layers_rendered, 0);
+    assert_eq!(render(&list, 2.).1.layers_rendered, 2);
+    assert_eq!(render(&DisplayList::new(), 2.).1.layers_rendered, 0);
+    assert_eq!(render(&list, 2.).1.layers_rendered, 2);
+}

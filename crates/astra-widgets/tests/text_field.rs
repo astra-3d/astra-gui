@@ -437,3 +437,214 @@ fn alt_gr_types_text() {
     type_text(&mut ui, "@");
     assert_eq!(text.get_untracked(), "@");
 }
+
+#[test]
+fn multiline_editing_and_submission() {
+    use astra_widgets::TextArea;
+    let value = signal(String::new());
+    let submitted = signal(String::new());
+    let mut u = ui([TextArea::new(value)
+        .on_submit(move |s| {
+            submitted.set(s.to_owned());
+            value.set(String::new())
+        })
+        .into()]);
+    click_in(&mut u, 0);
+    type_text(&mut u, "first");
+    with_shift(&mut u, |u| key(u, NamedKey::Enter));
+    type_text(&mut u, "last");
+    key(&mut u, NamedKey::ArrowUp);
+    key(&mut u, NamedKey::End);
+    type_text(&mut u, "!");
+    assert_eq!(value.get(), "first!\nlast");
+    shortcut(&mut u, "a", false);
+    shortcut(&mut u, "c", false);
+    key(&mut u, NamedKey::Enter);
+    assert_eq!(submitted.get(), "first!\nlast");
+    assert_eq!(value.get(), "");
+    shortcut(&mut u, "v", false);
+    assert_eq!(value.get(), "first!\nlast");
+}
+#[test]
+fn multiline_plain_enter_and_ime() {
+    let value = signal("ç".to_string());
+    let mut u = ui([astra_widgets::TextArea::new(value).into()]);
+    click_in(&mut u, 0);
+    key(&mut u, NamedKey::End);
+    key(&mut u, NamedKey::Enter);
+    u.handle_input(InputEvent::Ime(ImeEvent::Commit("東京\r\n語".into())));
+    assert_eq!(value.get(), "ç\n東京\n語");
+}
+#[test]
+fn edit_menu_preserves_selection_and_focus() {
+    let value = signal("hello".to_string());
+    let mut u = one(&value);
+    key(&mut u, NamedKey::Tab);
+    shortcut(&mut u, "a", false);
+    let editor = u.focus();
+    key(&mut u, NamedKey::ContextMenu);
+    u.frame(Duration::ZERO);
+    assert_eq!(u.layers().len(), 1);
+    key(&mut u, NamedKey::Enter);
+    assert_eq!(u.focus(), editor);
+    assert_eq!(value.get(), "");
+    shortcut(&mut u, "v", false);
+    assert_eq!(value.get(), "hello");
+}
+
+#[test]
+fn multiline_submit_modifier_can_change_while_editing() {
+    let value = signal(String::new());
+    let command = signal(true);
+    let submitted = signal(0);
+    let mut ui = ui([astra_widgets::TextArea::new(value)
+        .submit_with_modifier(command)
+        .on_submit(move |_| submitted.update(|n| *n += 1))
+        .into()]);
+    click_in(&mut ui, 0);
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(value.get(), "\n");
+    assert_eq!(submitted.get(), 0);
+    ui.handle_input(InputEvent::Modifiers(Modifiers {
+        logo: cfg!(target_os = "macos"),
+        ctrl: !cfg!(target_os = "macos"),
+        ..Default::default()
+    }));
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(submitted.get(), 1);
+    ui.handle_input(InputEvent::Modifiers(Modifiers::default()));
+    command.set(false);
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(submitted.get(), 2);
+}
+
+#[test]
+fn loading_fields_block_input_and_restore_the_original_value() {
+    let value = signal("Draft".to_string());
+    let loading = signal(false);
+    let disabled = signal(false);
+    let mut u = ui([
+        TextField::new(value)
+            .loading(loading)
+            .disabled(disabled)
+            .into(),
+        astra_widgets::TextArea::new(value)
+            .loading(loading)
+            .disabled(disabled)
+            .into(),
+    ]);
+    for i in 0..2 {
+        let id = field(&u, i);
+        let initial = rect(&u, i);
+        u.set_focus(Some(id));
+        loading.set(true);
+        u.frame(Duration::ZERO);
+        u.frame(Duration::ZERO);
+        assert_ne!(u.focus(), Some(id));
+        assert_eq!(rect(&u, i), initial);
+        click_in(&mut u, i);
+        type_text(&mut u, "abc");
+        u.handle_input(InputEvent::Ime(ImeEvent::Commit("ç".into())));
+        assert_eq!(value.get(), "Draft");
+        disabled.set(true);
+        loading.set(false);
+        u.frame(Duration::ZERO);
+        click_in(&mut u, i);
+        key(&mut u, NamedKey::Backspace);
+        assert_eq!(value.get(), "Draft");
+        disabled.set(false);
+        u.frame(Duration::ZERO);
+        u.set_focus(Some(id));
+        type_text(&mut u, "ok");
+        assert_eq!(value.get(), "ok");
+        u.set_focus(None);
+        value.set("Draft".into());
+        u.frame(Duration::ZERO);
+    }
+}
+
+#[test]
+fn password_masks_graphemes_and_composition_and_hides_the_value() {
+    let raw = "a👩‍💻e\u{301}";
+    let secret = signal(raw.to_owned());
+    let password = TextField::new(secret).password();
+    assert!(!format!("{password:?}").contains(raw));
+    let mut ui = ui([password.into()]);
+    assert!(
+        ui.semantics()
+            .into_iter()
+            .find(|n| n.role == Role::TextInput)
+            .unwrap()
+            .value
+            .is_none()
+    );
+    let check_mask = |ui: &mut Ui, count| {
+        let (list, _) = ui.frame(Duration::ZERO);
+        let layout = list
+            .commands()
+            .iter()
+            .find_map(|c| match c {
+                astra_render::Command::Text { layout, .. } => Some(layout),
+                _ => None,
+            })
+            .expect("masked text");
+        let glyphs: Vec<_> = layout
+            .glyph_runs()
+            .flat_map(|run| run.glyphs().map(|g| g.id).collect::<Vec<_>>())
+            .collect();
+        assert_eq!(glyphs.len(), count);
+        assert!(glyphs.iter().all(|id| *id == glyphs[0]));
+    };
+    check_mask(&mut ui, 3);
+    click_in(&mut ui, 0);
+    key(&mut ui, NamedKey::End);
+    key(&mut ui, NamedKey::ArrowLeft);
+    key(&mut ui, NamedKey::Backspace);
+    assert_eq!(secret.get(), "ae\u{301}");
+    key(&mut ui, NamedKey::Delete);
+    assert_eq!(secret.get(), "a");
+    preedit(&mut ui, "abc");
+    check_mask(&mut ui, 4);
+    assert_eq!(secret.get(), "a");
+    ui.handle_input(InputEvent::Ime(ImeEvent::Commit("に".into())));
+    check_mask(&mut ui, 2);
+    assert_eq!(secret.get(), "aに");
+}
+
+#[test]
+fn password_cannot_copy_or_cut_but_accepts_paste() {
+    let secret = signal("sample".to_string());
+    let plain = signal("clipboard".to_string());
+    let mut ui = ui([
+        TextField::new(secret).password().into(),
+        TextField::new(plain).into(),
+    ]);
+    click_in(&mut ui, 1);
+    shortcut(&mut ui, "a", false);
+    shortcut(&mut ui, "c", false);
+    click_in(&mut ui, 0);
+    shortcut(&mut ui, "a", false);
+    shortcut(&mut ui, "c", false);
+    shortcut(&mut ui, "x", false);
+    assert_eq!(secret.get(), "sample");
+    shortcut(&mut ui, "v", false);
+    assert_eq!(secret.get(), "clipboard");
+    shortcut(&mut ui, "z", false);
+    assert_eq!(secret.get(), "sample");
+
+    // A secondary click opens Paste as the first command, without Cut or Copy.
+    shortcut(&mut ui, "a", false);
+    let center = rect(&ui, 0).center();
+    ui.handle_input(InputEvent::PointerMove(center));
+    for pressed in [true, false] {
+        ui.handle_input(InputEvent::PointerButton {
+            button: PointerButton::Secondary,
+            pressed,
+        });
+    }
+    ui.frame(Duration::ZERO);
+    assert_eq!(ui.layers().len(), 1);
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(secret.get(), "clipboard");
+    assert_eq!(ui.focus(), Some(field(&ui, 0)));
+}

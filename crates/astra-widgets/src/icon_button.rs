@@ -20,7 +20,8 @@ pub struct IconButton {
     name: Prop<String>,
     selected: Option<Prop<bool>>,
     disabled: Prop<bool>,
-    on_click: Box<dyn FnMut()>,
+    loading: Prop<bool>,
+    on_click: Box<dyn FnMut(&mut EventCx<'_>)>,
     cancelled: bool,
     tweens: StateTweens,
 }
@@ -30,13 +31,23 @@ impl IconButton {
     pub fn new(
         icon: Icon,
         name: impl Into<Prop<String>>,
-        on_click: impl FnMut() + 'static,
+        mut on_click: impl FnMut() + 'static,
+    ) -> Self {
+        Self::with_context(icon, name, move |_| on_click())
+    }
+
+    /// An icon action that can open or dismiss a layer.
+    pub fn with_context(
+        icon: Icon,
+        name: impl Into<Prop<String>>,
+        on_click: impl FnMut(&mut EventCx<'_>) + 'static,
     ) -> Self {
         Self {
             icon,
             name: name.into(),
             selected: None,
             disabled: Prop::Fixed(false),
+            loading: false.into(),
             on_click: Box::new(on_click),
             cancelled: false,
             tweens: StateTweens::default(),
@@ -47,6 +58,14 @@ impl IconButton {
     #[must_use]
     pub fn selected(mut self, selected: impl Into<Prop<bool>>) -> Self {
         self.selected = Some(selected.into());
+        self
+    }
+
+    /// Show a spinner and block interaction while work is in progress.
+    /// An explicitly disabled control stays disabled after loading ends.
+    #[must_use]
+    pub fn loading(mut self, loading: impl Into<Prop<bool>>) -> Self {
+        self.loading = loading.into();
         self
     }
 
@@ -74,7 +93,19 @@ impl Widget for IconButton {
 
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let selected = self.selected.as_ref().is_some_and(Prop::get);
-        let state = interaction(cx, self.disabled.get(), selected);
+        let loading = self.loading.get();
+        let mut state = interaction(cx, self.disabled.get(), selected);
+        if state.disabled || loading {
+            self.cancelled = true;
+            if cx.has_focus() {
+                cx.request_animation();
+            }
+        }
+        if loading {
+            state.pressed = false;
+            state.hovered = false;
+            state.focused = false;
+        }
         let state = Interaction {
             pressed: state.pressed && !self.cancelled,
             ..state
@@ -107,17 +138,25 @@ impl Widget for IconButton {
             let border = Border::new(rest.focus_ring_width, rest.focus_ring);
             cx.list().stroke_rounded_rect(area, rest.radius, border);
         }
-        self.icon
-            .paint(cx.list(), icon_area(area, rest.icon_size), icon);
+        let glyph = icon_area(area, rest.icon_size);
+        if loading && !state.disabled {
+            crate::spinner::paint(cx, glyph, astra_style::SpinnerStyle::resolve(&styles), icon);
+        } else {
+            self.icon.paint(cx.list(), glyph, icon);
+        }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
-        if self.disabled.get_untracked() {
+        if !self.accepts_focus() {
+            self.cancelled = true;
+            if cx.has_focus() {
+                cx.release_focus();
+            }
             return Propagation::Continue;
         }
         match click(cx, event, &mut self.cancelled) {
             Click::Activated => {
-                (self.on_click)();
+                (self.on_click)(cx);
                 Propagation::Stop
             }
             Click::Handled => Propagation::Stop,
@@ -126,7 +165,7 @@ impl Widget for IconButton {
     }
 
     fn accepts_focus(&self) -> bool {
-        !self.disabled.get_untracked()
+        !self.disabled.get_untracked() && !self.loading.get_untracked()
     }
 
     fn role(&self) -> Role {
@@ -138,6 +177,12 @@ impl Widget for IconButton {
     }
 
     fn value(&self) -> Option<String> {
+        if self.disabled.get_untracked() {
+            return Some("disabled".into());
+        }
+        if self.loading.get_untracked() {
+            return Some("loading".into());
+        }
         let on = self.selected.as_ref()?.get_untracked();
         Some(if on { "on" } else { "off" }.to_owned())
     }
@@ -169,7 +214,8 @@ pub(crate) fn click(cx: &mut EventCx<'_>, event: &Event, cancelled: &mut bool) -
             button: PointerButton::Primary,
             position,
         } => {
-            let inside = !std::mem::take(cancelled) && cx.rect().contains(*position);
+            let inside =
+                !std::mem::take(cancelled) && cx.is_pressed() && cx.rect().contains(*position);
             if inside {
                 Click::Activated
             } else {

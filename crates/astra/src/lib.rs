@@ -1,7 +1,7 @@
 //! Astra: a performance-first, fully typed, native GUI library for Rust.
 //!
 //! This crate is the facade that applications depend on. It re-exports the layer crates
-//! and will own the application runner that wires the platform, renderer and UI together.
+//! and provides the application runner that wires the platform, renderer and UI together.
 //!
 //! Foundation types from `astra-core` are re-exported at the crate root. Each other layer
 //! is a module:
@@ -22,10 +22,9 @@
 //!
 //! # Status
 //!
-//! Milestone M1: [`run`] opens a window and paints a [`DisplayList`](render::DisplayList)
-//! of rounded rectangles, borders, shadows and clips, on the GPU, only when the window
-//! needs drawing. There is no text, layout or widget tree yet. See `PROJECT.md` in the
-//! repository for the roadmap.
+//! Use [`run_ui`] with a reactive widget tree for controls, text, layout and window
+//! chrome. For direct drawing, [`run`] takes a [`DisplayList`](render::DisplayList)
+//! callback. Both runners draw on demand. See `PROJECT.md` for the roadmap.
 //!
 //! ```no_run
 //! use astra::{Color, Rect, app::AppOptions};

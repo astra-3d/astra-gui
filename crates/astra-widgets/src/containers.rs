@@ -137,6 +137,7 @@ impl Widget for Panel {
 /// the children in a column.
 #[derive(Debug)]
 pub struct Section {
+    dialog: bool,
     title: Prop<String>,
     cache: TextCache,
 }
@@ -146,7 +147,23 @@ impl Section {
     pub fn new(title: impl Into<Prop<String>>) -> Self {
         Self {
             title: title.into(),
+            dialog: false,
             cache: TextCache::default(),
+        }
+    }
+
+    pub(crate) fn dialog(title: &str) -> Self {
+        Self {
+            dialog: true,
+            ..Self::new(title)
+        }
+    }
+
+    fn style(&self, styles: &astra_style::Styles) -> CardStyle {
+        if self.dialog {
+            CardStyle::dialog(styles)
+        } else {
+            CardStyle::resolve(styles)
         }
     }
 
@@ -179,7 +196,7 @@ impl Section {
 
 impl Widget for Section {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
-        let style = CardStyle::resolve(&cx.styles());
+        let style = self.style(&cx.styles());
         let mut hint = Self::layout(&style).measure(cx.child_hints());
         // Wide enough for the title.
         let title = self.title.get();
@@ -196,12 +213,12 @@ impl Widget for Section {
     }
 
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
-        let style = CardStyle::resolve(&cx.styles());
+        let style = self.style(&cx.styles());
         arrange_box(&Self::layout(&style), cx);
     }
 
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        let style = CardStyle::resolve(&cx.styles());
+        let style = self.style(&cx.styles());
         let rect = cx.rect();
         let card = Self::card_rect(rect, &style);
         if style.background.a > 0.0 {
@@ -231,5 +248,85 @@ impl Widget for Section {
 
     fn label(&self) -> Option<String> {
         Some(self.title.get_untracked())
+    }
+}
+
+/// A row-major grid. Matching columns and rows share size constraints.
+#[derive(Debug, Clone, Copy)]
+pub struct Grid(astra_layout::GridLayout);
+
+impl Grid {
+    /// Wrap after this many columns. Zero is treated as one.
+    #[must_use]
+    pub fn new(columns: usize) -> Self {
+        Self(astra_layout::GridLayout::new(columns))
+    }
+    /// Horizontal and vertical cell gaps in logical pixels.
+    #[must_use]
+    pub fn spacing(mut self, horizontal: f32, vertical: f32) -> Self {
+        self.0.column_gap = horizontal;
+        self.0.row_gap = vertical;
+        self
+    }
+    /// Outer padding.
+    #[must_use]
+    pub fn padding(mut self, padding: Insets) -> Self {
+        self.0.padding = padding;
+        self
+    }
+    /// Place children from left to right, then top to bottom.
+    pub fn with(self, children: impl IntoIterator<Item = Element>) -> Element {
+        Element::new(self).children(children)
+    }
+}
+impl Widget for Grid {
+    fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
+        self.0.measure(cx.child_hints())
+    }
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let mut cells = Vec::with_capacity(cx.child_count());
+        self.0.arrange(cx.child_hints(), cx.rect(), &mut cells);
+        for (index, r) in cells.into_iter().enumerate() {
+            cx.place_child(index, r);
+        }
+    }
+    fn role(&self) -> Role {
+        Role::Group
+    }
+}
+
+/// A two-column grid of labels and controls with vertically centred labels.
+#[derive(Debug, Clone, Copy)]
+pub struct Form(Grid);
+impl Default for Form {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+impl Form {
+    /// An empty form. Use [Self::with] to supply label and control pairs.
+    #[must_use]
+    pub fn new() -> Self {
+        Self(Grid(astra_layout::GridLayout::form()))
+    }
+    /// Gap between labels and fields, and between successive rows.
+    #[must_use]
+    pub fn spacing(self, horizontal: f32, vertical: f32) -> Self {
+        Self(self.0.spacing(horizontal, vertical))
+    }
+    /// Outer padding.
+    #[must_use]
+    pub fn padding(self, padding: Insets) -> Self {
+        Self(self.0.padding(padding))
+    }
+    /// Build the form in keyboard traversal order.
+    pub fn with<T: Into<Prop<String>>>(
+        self,
+        rows: impl IntoIterator<Item = (T, Element)>,
+    ) -> Element {
+        self.0.with(
+            rows.into_iter()
+                .flat_map(|(name, control)| [crate::Label::new(name).into(), control]),
+        )
     }
 }

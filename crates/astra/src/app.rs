@@ -62,6 +62,10 @@ pub struct RunReport {
     /// Frames presented. A window nobody interacts with should present only a handful:
     /// Astra draws when asked to, not continuously.
     pub frames: u64,
+    /// Time from runner startup to the first presentation, including window and GPU setup.
+    pub first_present: Option<Duration>,
+    /// Time of the final presentation relative to startup, for idle checks.
+    pub last_present: Option<Duration>,
     /// The GPU adapter that was used.
     pub adapter: String,
 }
@@ -185,6 +189,9 @@ fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport,
 
 /// What a window shows.
 trait Content {
+    /// Attach window-dependent services after native window creation.
+    fn attach_window(&mut self, _window: &Window) {}
+
     /// Produces the frame's drawing for a window of `size` logical pixels.
     fn frame(&mut self, size: Size, elapsed: Duration) -> &DisplayList;
     /// Handles input; returns whether a frame is needed.
@@ -299,6 +306,12 @@ impl UiContent {
 }
 
 impl Content for UiContent {
+    fn attach_window(&mut self, window: &Window) {
+        let parent = window.clone();
+        self.ui()
+            .set_file_picker(move |request| parent.pick_path(request));
+    }
+
     fn frame(&mut self, size: Size, elapsed: Duration) -> &DisplayList {
         let ui = self.ui();
         ui.set_size(size);
@@ -415,6 +428,7 @@ impl<C: Content> Runner<C> {
                 proxy.exit();
             });
         }
+        self.content.attach_window(&window);
         self.state = Some(State {
             window,
             gpu,
@@ -477,6 +491,9 @@ impl<C: Content> Runner<C> {
         state.gpu.queue.submit([encoder.finish()]);
         state.window.pre_present_notify();
         frame.present(&state.gpu);
+        let elapsed = self.started.elapsed();
+        self.report.first_present.get_or_insert(elapsed);
+        self.report.last_present = Some(elapsed);
         self.report.frames += 1;
         if self.content.animating() {
             state.window.request_redraw();

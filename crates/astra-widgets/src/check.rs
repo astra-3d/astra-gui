@@ -87,7 +87,12 @@ impl Widget for CheckBox {
             paint_check_mark(cx.list(), indicator, style.mark, amount);
         }
         let label = self.label.get();
-        let layout = self.cache.get(cx.fonts(), &label, &style.text);
+        let layout = self.cache.get_elided(
+            cx.fonts(),
+            &label,
+            &style.text,
+            rect.max.x - indicator.max.x - style.gap,
+        );
         let origin = text_origin(rect, &layout, indicator.max.x + style.gap);
         cx.list().push_clip(rect);
         cx.list().text(origin, &layout, style.text_color);

@@ -1,17 +1,49 @@
-//! Single-line text field.
+//! Shared single-line and multiline text input.
 
-use std::sync::Arc;
+use std::{cell::Cell, ops::Range, path::PathBuf, rc::Rc, sync::Arc};
+use unicode_segmentation::UnicodeSegmentation;
 
-use astra_core::{CursorIcon, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect};
+use astra_core::{
+    CursorIcon, FontWeight, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect,
+};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
-use astra_style::{Interaction, Styles, TextFieldStyle};
+use astra_style::{Interaction, LabelStyle, Styles, TextFieldStyle, TextRole};
 use astra_text::{Movement, TextEditor, TextLayout};
 use astra_ui::{Event, EventCx, KeyEvent, MeasureCx, PaintCx, Propagation, Role, TimerId, Widget};
 
 use crate::common::{Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame};
 
 type Submit = Box<dyn FnMut(&str)>;
+
+// Keep native paths intact when a field only displays or selects text.
+// Only an actual text edit replaces the application's path with Unicode input.
+#[derive(Clone, Copy)]
+enum TextSource {
+    String(Signal<String>),
+    Path(Signal<PathBuf>),
+}
+impl TextSource {
+    fn get(self) -> String {
+        match self {
+            Self::String(s) => s.get(),
+            Self::Path(p) => p.with(|path| path.to_string_lossy().into_owned()),
+        }
+    }
+    fn get_untracked(self) -> String {
+        match self {
+            Self::String(s) => s.get_untracked(),
+            Self::Path(p) => p.get_untracked().to_string_lossy().into_owned(),
+        }
+    }
+    fn publish(self, text: &str) {
+        match self {
+            Self::String(s) if s.with(|v| v != text) => s.set(text.to_owned()),
+            Self::Path(p) if p.with(|v| v.to_string_lossy() != text) => p.set(PathBuf::from(text)),
+            _ => {}
+        }
+    }
+}
 
 /// What a drag selects by: characters after a single click, words after a double click.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -20,7 +52,14 @@ enum DragBy {
     Word { start: usize, end: usize },
 }
 
-/// A box of editable single-line text, bound to `text`.
+/// Editable single-line text.
+pub type TextField = TextInput<false>;
+
+/// A wrapping, vertically scrollable editor. Enter inserts a line break unless
+/// a submit action is set, in which case Shift+Enter inserts a line break.
+pub type TextArea = TextInput<true>;
+
+/// Text input bound to `text`.
 ///
 /// It has what a desktop text field is expected to have: a blinking caret; selection by
 /// dragging, double click (a word), triple click (everything) and Shift with arrows or a
@@ -31,11 +70,25 @@ enum DragBy {
 /// Shortcuts follow the platform: Command on macOS and Control elsewhere for the
 /// clipboard, select all and undo; Option on macOS and Control elsewhere to move or
 /// delete by word.
-pub struct TextField {
-    text: Signal<String>,
+pub struct TextInput<const MULTI: bool> {
+    // Source byte boundaries for each displayed bullet, including the end.
+    mask: Option<Vec<usize>>,
+    // The popup returns its command when focus comes back to the editor.
+    menu: Option<Rc<Cell<Option<usize>>>>,
+    autofocus: bool,
+    menu_filter: bool,
+    numeric_label: Option<Prop<String>>,
+    manual_scroll: bool,
+    framed: bool,
+    text_role: TextRole,
+    text_weight: Option<FontWeight>,
+    text: TextSource,
     placeholder: Option<Prop<String>>,
+    placeholder_weight: Option<FontWeight>,
     disabled: Prop<bool>,
+    loading: Prop<bool>,
     on_submit: Option<Submit>,
+    require_modifier: Prop<bool>,
     editor: TextEditor,
     layout: TextCache,
     placeholder_cache: TextCache,
@@ -51,25 +104,74 @@ pub struct TextField {
     blinks_left: u32,
 }
 
-impl std::fmt::Debug for TextField {
+impl<const MULTI: bool> std::fmt::Debug for TextInput<MULTI> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("TextField")
-            .field("editor", &self.editor)
-            .field("scroll", &self.scroll)
-            .finish_non_exhaustive()
+        let mut debug = f.debug_struct("TextField");
+        if self.mask.is_none() {
+            debug.field("editor", &self.editor);
+        } else {
+            debug.field("password", &true);
+        }
+        debug.field("scroll", &self.scroll).finish_non_exhaustive()
     }
 }
 
-impl TextField {
+const BULLET: &str = "•";
+impl TextInput<false> {
+    // Keep the caption and right-aligned number in place during inspector editing.
+    pub(crate) fn numeric(mut self, label: Prop<String>) -> Self {
+        self.numeric_label = Some(label);
+        self
+    }
+    pub(crate) fn path(value: Signal<PathBuf>) -> Self {
+        Self::from_source(TextSource::Path(value))
+    }
+
+    pub(crate) fn menu_open(&self) -> bool {
+        self.menu.is_some()
+    }
+    pub(crate) fn composing(&self) -> bool {
+        self.editor.is_composing()
+    }
+    /// Mask each grapheme, including composition, and omit the value from inspection
+    /// and clipboard exports. The bound signal and submit handler still get plain text.
+    #[must_use]
+    pub fn password(mut self) -> Self {
+        self.mask = Some(vec![0]);
+        self
+    }
+}
+
+impl<const MULTI: bool> TextInput<MULTI> {
     /// A field editing `text`. Setting the signal from elsewhere replaces what the field
     /// shows, and its undo history.
     pub fn new(text: Signal<String>) -> Self {
+        Self::from_source(TextSource::String(text))
+    }
+
+    fn from_source(text: TextSource) -> Self {
         Self {
-            editor: TextEditor::new(text.get_untracked()),
+            menu: None,
+            mask: None,
+            autofocus: false,
+            menu_filter: false,
+            numeric_label: None,
+            manual_scroll: false,
+            framed: true,
+            text_role: TextRole::Body,
+            text_weight: None,
+            editor: if MULTI {
+                TextEditor::multiline(text.get_untracked())
+            } else {
+                TextEditor::new(text.get_untracked())
+            },
             text,
             placeholder: None,
+            placeholder_weight: None,
             disabled: Prop::Fixed(false),
+            loading: false.into(),
             on_submit: None,
+            require_modifier: false.into(),
             layout: TextCache::default(),
             placeholder_cache: TextCache::default(),
             tweens: StateTweens::default(),
@@ -82,6 +184,40 @@ impl TextField {
         }
     }
 
+    // Let the dropdown own navigation keys when there is no text to edit.
+    pub(crate) fn menu_filter(mut self) -> Self {
+        self.menu_filter = true;
+        self
+    }
+
+    /// Focus the field when it enters the tree, for example in a search palette.
+    #[must_use]
+    pub fn autofocus(mut self) -> Self {
+        self.autofocus = true;
+        self
+    }
+
+    /// Use the theme font for this role for both the hint and the editable text.
+    #[must_use]
+    pub fn text_role(mut self, role: TextRole) -> Self {
+        self.text_role = role;
+        self
+    }
+
+    /// Override the role's weight for editing and for the hint unless it has its own weight.
+    #[must_use]
+    pub fn text_weight(mut self, weight: FontWeight) -> Self {
+        self.text_weight = Some(weight);
+        self
+    }
+
+    /// Omit the background and border when embedding in a larger input surface.
+    #[must_use]
+    pub fn frameless(mut self) -> Self {
+        self.framed = false;
+        self
+    }
+
     /// A hint shown in the field while it is empty.
     #[must_use]
     pub fn placeholder(mut self, placeholder: impl Into<Prop<String>>) -> Self {
@@ -89,10 +225,33 @@ impl TextField {
         self
     }
 
+    /// Override the hint's weight. By default it follows the editable text.
+    #[must_use]
+    pub fn placeholder_weight(mut self, weight: FontWeight) -> Self {
+        self.placeholder_weight = Some(weight);
+        self
+    }
+
+    /// Show a spinner and block interaction while work is in progress.
+    /// An explicitly disabled control stays disabled after loading ends.
+    #[must_use]
+    pub fn loading(mut self, loading: impl Into<Prop<bool>>) -> Self {
+        self.loading = loading.into();
+        self
+    }
+
     /// Disables the field while `disabled` is true.
     #[must_use]
     pub fn disabled(mut self, disabled: impl Into<Prop<bool>>) -> Self {
         self.disabled = disabled.into();
+        self
+    }
+
+    /// Require Command+Enter on macOS or Control+Enter elsewhere to submit
+    /// multiline text. Enter alone inserts a newline when this is enabled.
+    #[must_use]
+    pub fn submit_with_modifier(mut self, enabled: impl Into<Prop<bool>>) -> Self {
+        self.require_modifier = enabled.into();
         self
     }
 
@@ -108,39 +267,151 @@ impl TextField {
         if value != self.editor.text() {
             self.editor.set_text(value);
             self.scroll = 0.0;
+            self.manual_scroll = false;
         }
     }
 
     /// Writes the editor's text to the signal if an edit changed it.
     fn push(&mut self) {
-        if self.text.with(|t| t != self.editor.text()) {
-            self.text.set(self.editor.text().to_owned());
+        self.text.publish(self.editor.text());
+    }
+
+    fn style(&self, styles: &Styles, state: Interaction) -> TextFieldStyle {
+        let mut style = TextFieldStyle::resolve(styles, state);
+        if self.text_role != TextRole::Body {
+            style.text = LabelStyle::resolve(styles, self.text_role, state).text;
+        }
+        if let Some(weight) = self.text_weight {
+            style.text.weight = weight;
+        }
+        style
+    }
+
+    fn display_text(&mut self) -> String {
+        let raw = self.editor.display_text();
+        let Some(map) = &mut self.mask else {
+            return raw.into_owned();
+        };
+        map.clear();
+        map.extend(raw.grapheme_indices(true).map(|(i, _)| i));
+        map.push(raw.len());
+        BULLET.repeat(map.len() - 1)
+    }
+
+    fn source_index(&self, index: usize) -> usize {
+        self.mask
+            .as_ref()
+            .map_or(index, |m| m[(index / BULLET.len()).min(m.len() - 1)])
+    }
+
+    fn display_index(&self, index: usize) -> usize {
+        self.mask
+            .as_ref()
+            .map_or(index, |m| m.partition_point(|&i| i < index) * BULLET.len())
+    }
+
+    fn display_range(&self, range: Range<usize>) -> Range<usize> {
+        self.display_index(range.start)..self.display_index(range.end)
+    }
+
+    fn caret(&self, layout: &TextLayout, width: f32) -> Rect {
+        if self.mask.is_some() {
+            layout.caret_rect(self.display_index(self.editor.display_caret()), width)
+        } else {
+            self.editor.caret_rect(layout, width)
         }
     }
 
-    fn style(styles: &Styles) -> TextFieldStyle {
-        TextFieldStyle::resolve(styles, Interaction::default())
+    // The layout only knows bullet offsets. Edit at source grapheme boundaries
+    // and treat the whole password as a single word.
+    fn masked_key(&mut self, key: NamedKey, word: bool, action: bool, shift: bool) -> bool {
+        let Some(map) = &self.mask else { return false };
+        let backwards = match key {
+            NamedKey::ArrowLeft | NamedKey::Home | NamedKey::Backspace => true,
+            NamedKey::ArrowRight | NamedKey::End | NamedKey::Delete => false,
+            _ => return false,
+        };
+        let delete = matches!(key, NamedKey::Backspace | NamedKey::Delete);
+        let edge = matches!(key, NamedKey::Home | NamedKey::End)
+            || word
+            || (!delete && action && cfg!(target_os = "macos"));
+        let selection = self.editor.selection();
+        let focus = self.editor.focus();
+        let end = map.len() - 1;
+        let target = if edge {
+            if backwards { 0 } else { map[end] }
+        } else if !shift && !selection.is_empty() {
+            if backwards {
+                selection.start
+            } else {
+                selection.end
+            }
+        } else if backwards {
+            map[map.partition_point(|&i| i < focus).saturating_sub(1)]
+        } else {
+            map[map.partition_point(|&i| i <= focus).min(end)]
+        };
+        if delete {
+            if selection.is_empty() {
+                self.editor.select(focus, target);
+            }
+            if !self.editor.selection().is_empty() {
+                self.editor.insert("");
+            }
+        } else {
+            self.editor
+                .select(if shift { self.editor.anchor() } else { target }, target);
+        }
+        true
     }
 
     fn display_layout(&mut self, cx: &mut EventCx<'_>) -> Arc<TextLayout> {
-        let style = Self::style(&cx.styles());
-        let text = self.editor.display_text().into_owned();
-        self.layout.get(cx.fonts(), &text, &style.text)
+        let style = self.style(&cx.styles(), Interaction::default());
+        let text = self.display_text();
+        let width = Self::width(cx.rect(), &style);
+        self.layout
+            .get_wrapped(cx.fonts(), &text, &style.text, width)
+    }
+
+    fn width(rect: Rect, style: &TextFieldStyle) -> Option<f32> {
+        MULTI.then(|| {
+            (rect.width() - style.text_inset * 2.0 - style.caret_width).max(style.caret_width)
+        })
     }
 
     /// Where the text starts in window coordinates: its left edge, scrolled, and its top.
     fn text_origin(&self, rect: Rect, layout: &TextLayout, style: &TextFieldStyle) -> Point {
+        if MULTI {
+            return Point::new(
+                rect.min.x + style.text_inset,
+                rect.min.y + style.text_inset / 2. - self.scroll,
+            );
+        }
         let top = ((rect.height() - layout.size().height) / 2.0).floor();
-        Point::new(
-            rect.min.x + style.text_inset - self.scroll,
-            rect.min.y + top,
-        )
+        let left = rect.min.x + style.text_inset;
+        let x = if self.numeric_label.is_some() {
+            (rect.max.x - style.text_inset - layout.size().width).max(left)
+        } else {
+            left
+        };
+        Point::new(x - self.scroll, rect.min.y + top)
     }
 
     /// Scrolls so the caret is in view and no space is wasted past the text's end.
     fn scroll_to_caret(&mut self, rect: Rect, layout: &TextLayout, style: &TextFieldStyle) {
+        if MULTI {
+            let visible = (rect.height() - style.text_inset).max(0.0);
+            if !self.manual_scroll {
+                let caret = self.caret(layout, 0.0);
+                self.scroll = self.scroll.max(caret.max.y - visible).min(caret.min.y);
+            }
+            self.scroll = self
+                .scroll
+                .clamp(0.0, (layout.size().height - visible).max(0.0));
+            return;
+        }
         let visible = (rect.width() - 2.0 * style.text_inset - style.caret_width).max(0.0);
-        let caret = layout.caret_rect(self.editor.display_caret(), 0.0).min.x;
+        let caret = self.caret(layout, 0.0).min.x;
         if caret - self.scroll > visible {
             self.scroll = caret - visible;
         }
@@ -155,14 +426,15 @@ impl TextField {
     /// it and restart its blink, tell the input method where it is, and repaint.
     fn refresh(&mut self, cx: &mut EventCx<'_>) {
         let styles = cx.styles();
-        let style = Self::style(&styles);
+        let style = self.style(&styles, Interaction::default());
         let layout = self.display_layout(cx);
         let rect = cx.rect();
+        self.manual_scroll = false;
         self.scroll_to_caret(rect, &layout, &style);
         if cx.has_focus() {
             let origin = self.text_origin(rect, &layout, &style);
-            let caret = layout
-                .caret_rect(self.editor.display_caret(), style.caret_width)
+            let caret = self
+                .caret(&layout, style.caret_width)
                 .translate(astra_core::Vec2::new(origin.x, origin.y));
             cx.set_text_input(Some(caret));
             self.restart_blink(cx, &styles);
@@ -191,7 +463,7 @@ impl TextField {
 
     /// The point in the layout's coordinates under `position`.
     fn layout_point(&mut self, cx: &mut EventCx<'_>, position: Point) -> (Arc<TextLayout>, Point) {
-        let style = Self::style(&cx.styles());
+        let style = self.style(&cx.styles(), Interaction::default());
         let layout = self.display_layout(cx);
         let origin = self.text_origin(cx.rect(), &layout, &style);
         let point = Point::new(position.x - origin.x, position.y - origin.y);
@@ -208,10 +480,22 @@ impl TextField {
         let (layout, point) = self.layout_point(cx, position);
         match clicks {
             1 => {
-                self.editor.click(&layout, point, cx.modifiers().shift);
+                if self.mask.is_some() {
+                    let index = self.source_index(layout.index_at(point));
+                    self.editor.select(
+                        if cx.modifiers().shift {
+                            self.editor.anchor()
+                        } else {
+                            index
+                        },
+                        index,
+                    );
+                } else {
+                    self.editor.click(&layout, point, cx.modifiers().shift);
+                }
                 self.drag = Some(DragBy::Character);
             }
-            2 => {
+            2 if self.mask.is_none() => {
                 self.editor.select_word_at(&layout, point);
                 let range = self.editor.selection();
                 self.drag = Some(DragBy::Word {
@@ -232,7 +516,7 @@ impl TextField {
             return;
         };
         let (layout, point) = self.layout_point(cx, position);
-        let index = layout.index_at(point);
+        let index = self.source_index(layout.index_at(point));
         match drag {
             DragBy::Character => self.editor.select(self.editor.anchor(), index),
             DragBy::Word { start, end } => {
@@ -250,10 +534,54 @@ impl TextField {
         self.refresh(cx);
     }
 
+    fn open_menu(&mut self, cx: &mut EventCx<'_>, anchor: Rect) {
+        let action = Rc::new(Cell::new(None));
+        self.menu = Some(action.clone());
+        let start = if self.mask.is_some() { 2 } else { 0 };
+        let commands = ["Cut", "Copy", "Paste", "Select all", "Undo", "Redo"];
+        crate::Menu::new(
+            "Edit",
+            commands[start..]
+                .iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>(),
+            move |i| action.set(Some(start + i)),
+        )
+        .open(cx, anchor);
+    }
+
+    fn copy(&mut self, cx: &mut EventCx<'_>, cut: bool) {
+        if self.mask.is_some() {
+            return;
+        }
+        let text = self.editor.selected_text();
+        if !text.is_empty() {
+            cx.set_clipboard_text(text);
+            if cut {
+                self.editor.insert("");
+            }
+        }
+    }
+
     fn key(&mut self, cx: &mut EventCx<'_>, k: &KeyEvent) -> Propagation {
         // While composing, keys belong to the input method.
         if self.editor.is_composing() {
             return Propagation::Stop;
+        }
+        if self.menu_filter
+            && self.editor.text().is_empty()
+            && matches!(
+                k.key,
+                Key::Named(
+                    NamedKey::ArrowLeft
+                        | NamedKey::ArrowRight
+                        | NamedKey::Home
+                        | NamedKey::End
+                        | NamedKey::Backspace
+                )
+            )
+        {
+            return Propagation::Continue;
         }
         let m = k.modifiers;
         let (action, word) = shortcut_modifiers(m);
@@ -262,6 +590,7 @@ impl TextField {
         let edited_before = self.editor.text().to_owned();
         let caret_before = (self.editor.anchor(), self.editor.focus());
         let handled = match &k.key {
+            Key::Named(named) if self.masked_key(*named, word, action, shift) => true,
             Key::Named(named) => match named {
                 NamedKey::ArrowLeft | NamedKey::ArrowRight => {
                     let left = *named == NamedKey::ArrowLeft;
@@ -274,6 +603,18 @@ impl TextField {
                         (false, false, _) => Movement::Right,
                     };
                     self.editor.move_caret(&layout, movement, shift);
+                    true
+                }
+                NamedKey::ArrowUp | NamedKey::ArrowDown if MULTI => {
+                    self.editor.move_caret(
+                        &layout,
+                        if *named == NamedKey::ArrowUp {
+                            Movement::Up
+                        } else {
+                            Movement::Down
+                        },
+                        shift,
+                    );
                     true
                 }
                 NamedKey::Home | NamedKey::End => {
@@ -302,8 +643,16 @@ impl TextField {
                     true
                 }
                 NamedKey::Enter => {
-                    if let Some(submit) = &mut self.on_submit {
+                    if MULTI
+                        && (shift
+                            || self.on_submit.is_none()
+                            || (self.require_modifier.get_untracked() && !action))
+                    {
+                        self.editor.insert("\n");
+                        true
+                    } else if let Some(submit) = &mut self.on_submit {
                         submit(self.editor.text());
+                        self.pull(&self.text.get_untracked());
                         true
                     } else {
                         false
@@ -321,13 +670,7 @@ impl TextField {
                     true
                 }
                 "c" | "x" => {
-                    let selected = self.editor.selected_text().to_owned();
-                    if !selected.is_empty() {
-                        cx.set_clipboard_text(&selected);
-                        if c.eq_ignore_ascii_case("x") {
-                            self.editor.insert("");
-                        }
-                    }
+                    self.copy(cx, c.eq_ignore_ascii_case("x"));
                     true
                 }
                 "v" => {
@@ -417,9 +760,14 @@ fn blink_count(motion: astra_style::Motion) -> u32 {
     u32::try_from(motion.caret_blink_timeout.as_millis() / ms).unwrap_or(u32::MAX)
 }
 
-impl Widget for TextField {
+impl<const MULTI: bool> Widget for TextInput<MULTI> {
+    fn mounted(&mut self, cx: &mut EventCx<'_>) {
+        if self.autofocus && self.accepts_focus() {
+            cx.request_focus()
+        }
+    }
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
-        let style = Self::style(&cx.styles());
+        let style = self.style(&cx.styles(), Interaction::default());
         // Room for about twenty characters.
         let sample = cx
             .fonts()
@@ -427,7 +775,11 @@ impl Widget for TextField {
         let preferred = 2.0 * sample.size().width + 2.0 * style.text_inset;
         SizeHint::new(
             Extent::expanding(style.height * 2.0, preferred.ceil()),
-            Extent::fixed(style.height),
+            if MULTI {
+                Extent::expanding(style.height, style.height * 3.0)
+            } else {
+                Extent::fixed(style.height)
+            },
         )
     }
 
@@ -435,25 +787,48 @@ impl Widget for TextField {
         let value = self.text.get();
         self.pull(&value);
         let disabled = self.disabled.get();
+        let loading = self.loading.get() && !disabled;
         let focused = cx.has_focus();
+        if focused && (disabled || loading) {
+            cx.request_animation();
+        }
         // Taking text, it shows its focus after a click too.
-        let state = Interaction {
-            focused: !disabled && focused,
-            ..interaction(cx, disabled, false)
-        };
+        let mut state = interaction(cx, disabled, false);
+        state.focused = !disabled && !loading && focused;
+        if loading {
+            state.hovered = false;
+            state.pressed = false;
+        }
         let styles = cx.styles();
-        let style = TextFieldStyle::resolve(&styles, state);
+        let style = self.style(&styles, state);
         let amounts = self.tweens.update(cx, &styles, state);
         let frame = blended_frame(
             |s| TextFieldStyle::resolve(&styles, s).frame,
             state,
             amounts,
         );
-        let rect = cx.rect();
-        paint_frame(cx.list(), rect, &frame);
+        let mut rect = cx.rect();
+        if self.framed {
+            paint_frame(cx.list(), rect, &frame);
+        }
+        if loading {
+            let spin = astra_style::SpinnerStyle::resolve(&styles);
+            let area = Rect::from_xywh(
+                rect.max.x - style.text_inset - spin.diameter,
+                rect.y(),
+                spin.diameter,
+                rect.height(),
+            )
+            .intersect(rect);
+            crate::spinner::paint(cx, area, spin, spin.color);
+            rect.max.x = (rect.max.x - spin.diameter - spin.gap).max(rect.x());
+        }
 
-        let text = self.editor.display_text().into_owned();
-        let layout = self.layout.get(cx.fonts(), &text, &style.text);
+        let text = self.display_text();
+        let width = Self::width(rect, &style);
+        let layout = self
+            .layout
+            .get_wrapped(cx.fonts(), &text, &style.text, width);
         self.scroll_to_caret(rect, &layout, &style);
         let origin = self.text_origin(rect, &layout, &style);
         let clip = Rect::new(
@@ -463,18 +838,45 @@ impl Widget for TextField {
             rect.max.y,
         );
         cx.list().push_clip(clip);
+        if let Some(label) = &self.numeric_label {
+            let row = astra_style::NumberFieldStyle::resolve(&styles, state).row;
+            let left = rect.x() + row.label_inset;
+            let caption = self.placeholder_cache.get_elided(
+                cx.fonts(),
+                &label.get(),
+                &row.text,
+                (origin.x - left - row.label_inset).max(0.),
+            );
+            cx.list().text(
+                crate::common::text_origin(rect, &caption, left),
+                &caption,
+                row.label_color,
+            );
+        }
 
         if text.is_empty() {
             if let Some(placeholder) = &self.placeholder {
                 let hint = placeholder.get();
-                let hint = self.placeholder_cache.get(cx.fonts(), &hint, &style.text);
+                let mut hint_style = style.text;
+                if let Some(weight) = self.placeholder_weight {
+                    hint_style.weight = weight;
+                }
+                let hint =
+                    self.placeholder_cache
+                        .get_wrapped(cx.fonts(), &hint, &hint_style, width);
                 let top = ((rect.height() - hint.size().height) / 2.0).floor();
-                let at = Point::new(rect.min.x + style.text_inset, rect.min.y + top);
+                let at = if MULTI {
+                    origin
+                } else {
+                    Point::new(rect.min.x + style.text_inset, rect.min.y + top)
+                };
                 cx.list().text(at, &hint, style.placeholder_color);
             }
+        } else if disabled || loading {
+            cx.list().text(origin, &layout, style.text_color);
         } else {
             let selection: Vec<Rect> = layout
-                .selection_rects(self.editor.display_selection())
+                .selection_rects(self.display_range(self.editor.display_selection()))
                 .into_iter()
                 .map(|r| r.translate(astra_core::Vec2::new(origin.x, origin.y)))
                 .collect();
@@ -490,20 +892,20 @@ impl Widget for TextField {
                 }
             }
             if let Some(range) = self.editor.composition_range() {
-                let y = (origin.y + layout.first_baseline()).round() + 1.0;
-                for r in layout.selection_rects(range) {
+                for r in layout.selection_rects(self.display_range(range)) {
                     let r = r.translate(astra_core::Vec2::new(origin.x, origin.y));
+                    let y = (r.min.y + layout.first_baseline()).round() + style.caret_width;
                     cx.list().fill_rect(
-                        Rect::new(r.min.x, y, r.max.x, y + 1.0),
+                        Rect::new(r.min.x, y, r.max.x, y + style.caret_width),
                         style.composition_underline,
                     );
                 }
             }
         }
 
-        if focused && !disabled && self.caret_on {
-            let caret = layout
-                .caret_rect(self.editor.display_caret(), style.caret_width)
+        if focused && !disabled && !loading && self.caret_on {
+            let caret = self
+                .caret(&layout, style.caret_width)
                 .translate(astra_core::Vec2::new(origin.x, origin.y));
             let x = caret.min.x.round();
             cx.list().fill_rect(
@@ -517,13 +919,50 @@ impl Widget for TextField {
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
         let value = self.text.get_untracked();
         self.pull(&value);
-        if self.disabled.get_untracked() {
-            if matches!(event, Event::FocusIn) {
+        if !self.accepts_focus() {
+            if cx.has_focus() {
                 cx.release_focus();
             }
+            self.stop_blink(cx);
+            self.drag = None;
+            self.pressing = false;
+            self.menu = None;
+            self.editor.set_composition("", None);
             return Propagation::Continue;
         }
         match event {
+            Event::Scroll { delta, .. } if MULTI => {
+                let layout = self.display_layout(cx);
+                let style = self.style(&cx.styles(), Interaction::default());
+                let before = self.scroll;
+                self.manual_scroll = true;
+                self.scroll -= match delta {
+                    astra_core::ScrollDelta::Lines { y, .. } => y * style.height,
+                    astra_core::ScrollDelta::Pixels { y, .. } => *y,
+                };
+                self.scroll_to_caret(cx.rect(), &layout, &style);
+                if before == self.scroll {
+                    return Propagation::Continue;
+                }
+                cx.request_paint();
+                Propagation::Stop
+            }
+            Event::PointerDown {
+                button: PointerButton::Secondary,
+                position,
+                ..
+            } => {
+                self.open_menu(cx, Rect::from_xywh(position.x, position.y, 0., 0.));
+                Propagation::Stop
+            }
+            Event::Key(k)
+                if k.pressed
+                    && (k.key.is(NamedKey::ContextMenu)
+                        || k.key.is(NamedKey::F10) && k.modifiers.shift) =>
+            {
+                self.open_menu(cx, cx.rect());
+                Propagation::Stop
+            }
             Event::PointerMove { position } => {
                 cx.set_cursor(CursorIcon::Text);
                 if cx.is_pressed() {
@@ -548,8 +987,27 @@ impl Widget for TextField {
                 Propagation::Stop
             }
             Event::FocusIn => {
-                // Tabbing into a field selects its text, so typing replaces it.
-                if !self.pressing {
+                if let Some(command) = self.menu.take() {
+                    match command.get() {
+                        Some(0) => self.copy(cx, true),
+                        Some(1) => self.copy(cx, false),
+                        Some(2) => {
+                            if let Some(text) = cx.clipboard_text() {
+                                self.editor.insert(&text);
+                            }
+                        }
+                        Some(3) => self.editor.select_all(),
+                        Some(4) => {
+                            self.editor.undo();
+                        }
+                        Some(5) => {
+                            self.editor.redo();
+                        }
+                        _ => {}
+                    }
+                    self.push();
+                } else if !self.pressing {
+                    // Tabbing into a field selects its text, so typing replaces it.
                     self.editor.select_all();
                 }
                 self.refresh(cx);
@@ -584,7 +1042,7 @@ impl Widget for TextField {
     }
 
     fn accepts_focus(&self) -> bool {
-        !self.disabled.get_untracked()
+        !self.disabled.get_untracked() && !self.loading.get_untracked()
     }
 
     fn role(&self) -> Role {
@@ -596,6 +1054,6 @@ impl Widget for TextField {
     }
 
     fn value(&self) -> Option<String> {
-        Some(self.editor.text().to_owned())
+        self.mask.is_none().then(|| self.editor.text().to_owned())
     }
 }

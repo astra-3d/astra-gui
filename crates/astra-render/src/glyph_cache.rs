@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use astra_text::{GlyphKey, GlyphRasterizer, GlyphRun};
+use astra_text::{GlyphFormat, GlyphKey, GlyphRasterizer, GlyphRun};
 
 /// Atlas width in texels. Fixed, so growing the atlas only adds rows and every existing
 /// entry keeps its place.
@@ -17,6 +17,7 @@ const PADDING: u32 = 1;
 /// Where a glyph image is in the atlas and where it goes relative to its origin.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct AtlasGlyph {
+    pub color: bool,
     pub x: u32,
     pub y: u32,
     pub width: u32,
@@ -38,9 +39,10 @@ pub(crate) enum Lookup {
     Full,
 }
 
-/// A rectangle of the atlas to fill with `data[offset..offset + width * height]`.
+/// A rectangle to fill from the packed upload buffer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct Upload {
+    pub color: bool,
     pub x: u32,
     pub y: u32,
     pub width: u32,
@@ -52,7 +54,7 @@ pub(crate) struct Upload {
 pub(crate) struct GlyphCache {
     rasterizer: GlyphRasterizer,
     entries: HashMap<GlyphKey, Option<AtlasGlyph>, BuildHasherDefault<FxHasher>>,
-    packer: ShelfPacker,
+    packers: [ShelfPacker; 2],
     max_height: u32,
     /// Uploads recorded since the renderer last took them.
     pub uploads: Vec<Upload>,
@@ -67,7 +69,10 @@ impl GlyphCache {
         Self {
             rasterizer: GlyphRasterizer::new(),
             entries: HashMap::default(),
-            packer: ShelfPacker::new(ATLAS_WIDTH, ATLAS_INITIAL_HEIGHT.min(max_height)),
+            packers: [
+                ShelfPacker::new(ATLAS_WIDTH, ATLAS_INITIAL_HEIGHT.min(max_height)),
+                ShelfPacker::new(ATLAS_WIDTH, 1),
+            ],
             max_height: max_height.max(ATLAS_INITIAL_HEIGHT),
             uploads: Vec::new(),
             upload_data: Vec::new(),
@@ -76,8 +81,8 @@ impl GlyphCache {
     }
 
     /// The atlas height the entries need. The renderer's texture must be at least this tall.
-    pub fn height(&self) -> u32 {
-        self.packer.height
+    pub fn height(&self, color: bool) -> u32 {
+        self.packers[usize::from(color)].height
     }
 
     /// Number of distinct glyph images cached, including empty ones.
@@ -89,7 +94,9 @@ impl GlyphCache {
     /// overwritten.
     pub fn clear(&mut self) {
         self.entries.clear();
-        self.packer.clear();
+        for packer in &mut self.packers {
+            packer.clear();
+        }
         self.uploads.clear();
         self.upload_data.clear();
     }
@@ -107,7 +114,10 @@ impl GlyphCache {
         if let Some(entry) = self.entries.get(&key) {
             return entry.map_or(Lookup::Empty, Lookup::Ready);
         }
-        let Some(placement) = self.rasterizer.rasterize(run, &key, &mut self.scratch) else {
+        let Some((placement, format)) =
+            self.rasterizer
+                .rasterize_image(run, &key, &mut self.scratch)
+        else {
             self.entries.insert(key, None);
             return Lookup::Empty;
         };
@@ -116,10 +126,12 @@ impl GlyphCache {
             return Lookup::Empty;
         }
         let (w, h) = (placement.width, placement.height);
-        let Some((x, y)) = self.allocate(w, h) else {
+        let color = format == GlyphFormat::Color;
+        let Some((x, y)) = self.allocate(w, h, color) else {
             return Lookup::Full;
         };
         self.uploads.push(Upload {
+            color,
             x,
             y,
             width: w,
@@ -128,6 +140,7 @@ impl GlyphCache {
         });
         self.upload_data.extend_from_slice(&self.scratch);
         let glyph = AtlasGlyph {
+            color,
             x,
             y,
             width: w,
@@ -140,15 +153,16 @@ impl GlyphCache {
     }
 
     /// Finds room for a `w` × `h` image, growing the atlas if needed.
-    fn allocate(&mut self, w: u32, h: u32) -> Option<(u32, u32)> {
+    fn allocate(&mut self, w: u32, h: u32, color: bool) -> Option<(u32, u32)> {
+        let packer = &mut self.packers[usize::from(color)];
         loop {
-            if let Some(at) = self.packer.allocate(w + PADDING, h + PADDING) {
+            if let Some(at) = packer.allocate(w + PADDING, h + PADDING) {
                 return Some(at);
             }
-            if self.packer.height >= self.max_height {
+            if packer.height >= self.max_height {
                 return None;
             }
-            self.packer.height = (self.packer.height * 2).min(self.max_height);
+            packer.height = (packer.height * 2).min(self.max_height);
         }
     }
 }
@@ -221,7 +235,7 @@ impl std::fmt::Debug for GlyphCache {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("GlyphCache")
             .field("glyphs", &self.entries.len())
-            .field("height", &self.packer.height)
+            .field("height", &self.height(false))
             .field("max_height", &self.max_height)
             .field("pending_uploads", &self.uploads.len())
             .finish_non_exhaustive()

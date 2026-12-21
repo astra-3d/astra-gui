@@ -4,7 +4,7 @@ use astra_core::{Color, CursorIcon, NamedKey, Point, PointerButton, Rect, Size, 
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::{Border, BoxShadow, DisplayList};
-use astra_style::{ComboStyle, DropIndicator, PopupStyle};
+use astra_style::{ComboStyle, DropIndicator, Interaction, PopupStyle, ScrollBarStyle};
 use astra_ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget, WidgetId,
 };
@@ -111,6 +111,10 @@ impl ComboBox {
         let list = PopupList {
             options,
             selected: self.selected,
+            first: 0,
+            partial_rows: 0.,
+            drag: None,
+            reveal: true,
             highlight: selected,
             owner: cx.id(),
             caches: Vec::new(),
@@ -383,14 +387,26 @@ impl Widget for PopupLayer {
             return;
         };
         let style = PopupStyle::resolve(&cx.styles());
-        let size = Size::new(self.anchor.width(), hint.height.preferred);
         let below = self.anchor.max.y + style.gap;
-        let above = self.anchor.min.y - style.gap - size.height;
-        let y = if below + size.height <= window.max.y || above < window.min.y {
+        let above = self.anchor.min.y - style.gap;
+        let bottom_room = window.max.y - below;
+        let top_room = above - window.min.y;
+        let frame = 2. * (style.padding + style.border_width);
+        let rows = ((bottom_room.max(top_room) - frame) / style.item_height)
+            .floor()
+            .clamp(1., style.max_rows as f32);
+        let height = hint
+            .height
+            .preferred
+            .min(frame + rows * style.item_height)
+            .min(window.height());
+        let size = Size::new(self.anchor.width().min(window.width()), height);
+        let y = if height <= bottom_room || bottom_room >= top_room {
             below
         } else {
-            above
+            above - height
         };
+        let y = y.clamp(window.y(), (window.max.y - size.height).max(window.y()));
         let x = self
             .anchor
             .min
@@ -416,16 +432,47 @@ impl Widget for PopupLayer {
 struct PopupList {
     options: Vec<String>,
     selected: Signal<usize>,
+    first: usize,
+    partial_rows: f32,
+    drag: Option<(f32, usize)>,
+    reveal: bool,
     highlight: usize,
     owner: WidgetId,
     caches: Vec<TextCache>,
 }
 
 impl PopupList {
+    fn count(rect: Rect, style: &PopupStyle) -> usize {
+        (((rect.height() - 2. * (style.padding + style.border_width)) / style.item_height).floor()
+            as usize)
+            .max(1)
+    }
+    fn thumb(&self, rect: Rect, style: &PopupStyle, bar: &ScrollBarStyle) -> Option<(Rect, f32)> {
+        let count = Self::count(rect, style);
+        let last = self.options.len().saturating_sub(count);
+        if last == 0 {
+            return None;
+        }
+        let inset = style.border_width + style.padding;
+        let track = (rect.height() - 2. * inset).max(0.);
+        let height = (track * count as f32 / self.options.len() as f32)
+            .max(bar.min_thumb)
+            .min(track);
+        let step = (track - height) / last as f32;
+        let y = rect.y() + inset + step * self.first.min(last) as f32;
+        Some((
+            Rect::from_xywh(rect.max.x - inset - bar.width, y.round(), bar.width, height),
+            step,
+        ))
+    }
+
     fn item_at(&self, cx: &EventCx<'_>, style: &PopupStyle, y: f32) -> Option<usize> {
         let top = cx.rect().min.y + style.border_width + style.padding;
         let index = ((y - top) / style.item_height).floor();
-        (index >= 0.0 && (index as usize) < self.options.len()).then_some(index as usize)
+        (index >= 0.0
+            && (index as usize) < Self::count(cx.rect(), style)
+            && self.first + (index as usize) < self.options.len())
+        .then_some(self.first + index as usize)
     }
 
     fn close(&self, cx: &mut EventCx<'_>) {
@@ -434,8 +481,8 @@ impl PopupList {
     }
 
     fn choose(&self, cx: &mut EventCx<'_>, index: usize) {
-        self.selected.set_if_changed(index);
         self.close(cx);
+        self.selected.set_if_changed(index);
     }
 }
 
@@ -473,14 +520,40 @@ impl Widget for PopupList {
             Some(Border::new(style.border_width, style.border)),
         );
         let selected = self.selected.get();
-        self.caches
-            .resize_with(self.options.len(), TextCache::default);
+        let count = Self::count(rect, &style).min(self.options.len());
+        self.first = self.first.min(self.options.len() - count);
+        if self.reveal {
+            self.partial_rows = 0.;
+            self.first = self
+                .first
+                .min(self.highlight)
+                .max((self.highlight + 1).saturating_sub(count));
+            self.reveal = false;
+        }
+        cx.list().push_clip(rect);
+        self.caches.resize_with(count, TextCache::default);
         let inset = style.border_width + style.padding;
-        for (i, option) in self.options.iter().enumerate() {
+        let bar = ScrollBarStyle::resolve(
+            &cx.styles(),
+            Interaction {
+                hovered: cx.is_hovered(),
+                pressed: self.drag.is_some(),
+                ..Default::default()
+            },
+        );
+        let reserve = if let Some((thumb, _)) = self.thumb(rect, &style, &bar) {
+            cx.list()
+                .fill_rounded_rect(thumb, bar.width / 2., bar.thumb);
+            bar.width + bar.inset
+        } else {
+            0.
+        };
+        for (row, option) in self.options.iter().skip(self.first).take(count).enumerate() {
+            let i = self.first + row;
             let item = Rect::from_xywh(
                 rect.min.x + inset,
-                rect.min.y + inset + i as f32 * style.item_height,
-                rect.width() - 2.0 * inset,
+                rect.min.y + inset + row as f32 * style.item_height,
+                (rect.width() - 2.0 * inset - reserve).max(0.),
                 style.item_height,
             );
             let color = if i == self.highlight {
@@ -502,16 +575,86 @@ impl Widget for PopupList {
                 );
                 paint_check_mark(cx.list(), mark, style.check, 1.0);
             }
-            let layout = self.caches[i].get(cx.fonts(), option, &style.text);
+            let layout = self.caches[row].get_elided(
+                cx.fonts(),
+                option,
+                &style.text,
+                item.width()
+                    - style.item_inset
+                    - if i == selected && style.check.a > 0. {
+                        style.item_height
+                    } else {
+                        0.
+                    },
+            );
             let origin = text_origin(item, &layout, item.min.x + style.item_inset - inset);
             cx.list().text(origin, &layout, color);
         }
+        cx.list().pop_clip();
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
         let style = PopupStyle::resolve(&cx.styles());
         match event {
+            Event::Scroll { delta, .. } => {
+                let rows = match delta {
+                    astra_core::ScrollDelta::Lines { y, .. } => *y,
+                    astra_core::ScrollDelta::Pixels { y, .. } => y / style.item_height,
+                };
+                let last = self
+                    .options
+                    .len()
+                    .saturating_sub(Self::count(cx.rect(), &style));
+                // A trackpad often emits just a pixel or two per event.
+                let next = (self.first as f32 + self.partial_rows - rows).clamp(0., last as f32);
+                let first = next.round() as usize;
+                self.partial_rows = next - first as f32;
+                if first != self.first {
+                    self.first = first;
+                    self.reveal = false;
+                    cx.request_paint();
+                }
+                Propagation::Stop
+            }
+            Event::PointerDown {
+                button: PointerButton::Primary,
+                position,
+                ..
+            } => {
+                let bar = ScrollBarStyle::resolve(&cx.styles(), Interaction::default());
+                if let Some((thumb, _)) = self.thumb(cx.rect(), &style, &bar)
+                    && position.x >= thumb.x()
+                {
+                    let page = Self::count(cx.rect(), &style);
+                    if position.y < thumb.y() {
+                        self.first = self.first.saturating_sub(page);
+                    } else if position.y >= thumb.max.y {
+                        self.first = (self.first + page).min(self.options.len() - page);
+                    }
+                    self.drag = Some((position.y, self.first));
+                    self.partial_rows = 0.;
+                    self.reveal = false;
+                    cx.request_paint();
+                }
+                Propagation::Stop
+            }
             Event::PointerMove { position } => {
+                let bar = ScrollBarStyle::resolve(&cx.styles(), Interaction::default());
+                if let Some((thumb, step)) = self.thumb(cx.rect(), &style, &bar) {
+                    if let Some((start, first)) = self.drag {
+                        let last = self.options.len() - Self::count(cx.rect(), &style);
+                        if step > 0. {
+                            let delta = (position.y - start) / step;
+                            self.first =
+                                (first as f32 + delta).round().clamp(0., last as f32) as usize;
+                            cx.request_paint();
+                        }
+                        return Propagation::Stop;
+                    }
+                    if position.x >= thumb.x() {
+                        return Propagation::Stop;
+                    }
+                }
                 if let Some(i) = self.item_at(cx, &style, position.y)
                     && i != self.highlight
                 {
@@ -525,6 +668,10 @@ impl Widget for PopupList {
                 button: PointerButton::Primary,
                 position,
             } => {
+                if self.drag.take().is_some() {
+                    cx.request_paint();
+                    return Propagation::Stop;
+                }
                 if cx.rect().contains(*position)
                     && let Some(i) = self.item_at(cx, &style, position.y)
                 {
@@ -539,6 +686,11 @@ impl Widget for PopupList {
                     (self.highlight + 1).min(last)
                 } else if key.is(NamedKey::ArrowUp) {
                     self.highlight.saturating_sub(1)
+                } else if key.is(NamedKey::PageDown) {
+                    (self.highlight + Self::count(cx.rect(), &style)).min(last)
+                } else if key.is(NamedKey::PageUp) {
+                    self.highlight
+                        .saturating_sub(Self::count(cx.rect(), &style))
                 } else if key.is(NamedKey::Home) {
                     0
                 } else if key.is(NamedKey::End) {
@@ -553,8 +705,12 @@ impl Widget for PopupList {
                     }
                     return Propagation::Stop;
                 };
-                if highlight != self.highlight {
+                if highlight != self.highlight
+                    || highlight < self.first
+                    || highlight >= self.first + Self::count(cx.rect(), &style)
+                {
                     self.highlight = highlight;
+                    self.reveal = true;
                     cx.request_paint();
                 }
                 Propagation::Stop

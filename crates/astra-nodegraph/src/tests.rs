@@ -1,0 +1,430 @@
+use super::*;
+use astra_canvas::Camera;
+use astra_core::{Key, NamedKey, PointerButton, Size};
+use astra_reactive::{Signal, signal};
+use astra_text::FontSystem;
+use astra_ui::{InputEvent, Ui};
+use std::{rc::Rc, time::Duration};
+
+fn nodes() -> Vec<Node> {
+    (0..3)
+        .map(|id| Node {
+            id,
+            rect: Rect::from_xywh(20. + id as f32 * 200., 50., 120., 100.),
+            title: format!("Node {id}"),
+            category: "Land".into(),
+            inputs: vec![Port::new("Height")],
+            outputs: vec![Port::new("Height")],
+        })
+        .collect()
+}
+fn link(source: u64, target: u64) -> Link {
+    Link {
+        from: Socket {
+            node: source,
+            port: 0,
+        },
+        to: Socket {
+            node: target,
+            port: 0,
+        },
+    }
+}
+fn ui() -> (Ui, Signal<Vec<Edit>>, Signal<Rc<Graph>>) {
+    editor_ui(None)
+}
+fn editor_ui(types: Option<Vec<NodeType>>) -> (Ui, Signal<Vec<Edit>>, Signal<Rc<Graph>>) {
+    let graph = signal(Rc::new(Graph::new(nodes(), vec![link(1, 2)]).unwrap()));
+    let edits = signal(vec![]);
+    let editor = GraphEditor::new(
+        graph,
+        signal(Some(Camera::new(Point::new(300., 150.), 1.))),
+        signal(Selection::new()),
+        |_, _, _| {},
+        move |edit| edits.update(|v| v.push(edit)),
+    )
+    .picker(vec![
+        ("Terrain".into(), "Hills".into()),
+        ("Mix".into(), "Blend".into()),
+    ]);
+    let editor = if let Some(types) = types {
+        editor.node_types(types)
+    } else {
+        editor
+    };
+    let mut fonts = FontSystem::without_system_fonts();
+    fonts.register_font(
+        std::fs::read(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../assets/fonts/NotoSans-Regular.ttf"
+        ))
+        .unwrap(),
+    );
+    let mut u = Ui::new(fonts, editor);
+    u.set_size(Size::new(600., 300.));
+    u.frame(Duration::ZERO);
+    (u, edits, graph)
+}
+fn button(u: &mut Ui, button: PointerButton, pressed: bool) {
+    u.handle_input(InputEvent::PointerButton { button, pressed });
+}
+fn point(u: &mut Ui, x: f32, y: f32) {
+    u.handle_input(InputEvent::PointerMove(Point::new(x, y)));
+}
+fn key(u: &mut Ui, key: NamedKey) {
+    u.handle_input(InputEvent::Key {
+        key: Key::Named(key),
+        pressed: true,
+        repeat: false,
+        text: None,
+    });
+}
+
+#[test]
+fn links_are_typed_and_an_input_has_only_one_source() {
+    let mut data = nodes();
+    assert_eq!(
+        Graph::new(data.clone(), vec![link(0, 2), link(1, 2)]).unwrap_err(),
+        GraphError::Occupied
+    );
+    for bad in [
+        link(1, 1),
+        link(1, 9),
+        Link {
+            from: Socket { node: 0, port: 1 },
+            ..link(0, 2)
+        },
+    ] {
+        assert_eq!(
+            Graph::new(data.clone(), vec![bad]).unwrap_err(),
+            GraphError::InvalidLink
+        );
+    }
+    data[0].outputs[0] = Port::new("Colour");
+    assert_eq!(
+        Graph::new(data.clone(), vec![link(0, 2)]).unwrap_err(),
+        GraphError::InvalidLink
+    );
+    data[0].id = 2;
+    assert_eq!(
+        Graph::new(data, vec![]).unwrap_err(),
+        GraphError::InvalidNode
+    );
+}
+#[test]
+fn replacing_a_wire_is_only_a_request_and_cancellation_keeps_it() {
+    let (mut u, edits, graph) = ui();
+    for (a, b) in [(140., 420.), (420., 140.)] {
+        point(&mut u, a, 115.);
+        button(&mut u, PointerButton::Primary, true);
+        point(&mut u, b, 115.);
+        u.frame(Duration::ZERO);
+        button(&mut u, PointerButton::Primary, false);
+    }
+    assert_eq!(edits.get(), vec![Edit::Connect(link(0, 2)); 2]);
+    assert_eq!(graph.get().links(), &[link(1, 2)]);
+    point(&mut u, 140., 115.);
+    button(&mut u, PointerButton::Primary, true);
+    point(&mut u, 420., 115.);
+    key(&mut u, NamedKey::Escape);
+    button(&mut u, PointerButton::Primary, false);
+    assert_eq!(edits.get().len(), 2);
+    button(&mut u, PointerButton::Secondary, true);
+    button(&mut u, PointerButton::Secondary, false);
+    assert_eq!(edits.get().last(), Some(&Edit::Disconnect(link(1, 2))));
+}
+#[test]
+fn move_delete_and_picker_send_one_command_each() {
+    let (mut u, edits, _) = ui();
+    assert_eq!(u.frame(Duration::ZERO).1.painted, 0);
+    point(&mut u, 60., 85.);
+    button(&mut u, PointerButton::Primary, true);
+    point(&mut u, 85., 90.);
+    assert!(edits.get().is_empty());
+    button(&mut u, PointerButton::Primary, false);
+    key(&mut u, NamedKey::Delete);
+    key(&mut u, NamedKey::Insert);
+    u.frame(Duration::ZERO);
+    assert_eq!(u.layers().len(), 1);
+    key(&mut u, NamedKey::ArrowDown);
+    key(&mut u, NamedKey::Enter);
+    assert!(u.layers().is_empty());
+    assert_eq!(u.focus(), Some(u.root()));
+    assert_eq!(
+        edits.get(),
+        vec![
+            Edit::Move(Selection::from([0]), Vec2::new(25., 5.)),
+            Edit::Delete(Selection::from([0])),
+            Edit::Add(1, Point::new(300., 150.))
+        ]
+    );
+}
+
+#[test]
+fn group_header_drag_moves_all_members_and_comments_have_independent_hit_targets() {
+    let (mut u, edits, graph) = ui();
+    let members = Selection::from([0, 1]);
+    let group = Group {
+        title: "Terrain".into(),
+        members: members.clone(),
+    };
+    let note = Comment {
+        id: 4,
+        text: "Use the left source".into(),
+        rect: Rect::from_xywh(5., 195., 175., 65.),
+    };
+    assert_eq!(
+        Graph::annotated(nodes(), vec![], vec![group.clone(), group.clone()], vec![]).unwrap_err(),
+        GraphError::InvalidGroup
+    );
+    graph.set(Rc::new(
+        Graph::annotated(nodes(), vec![], vec![group], vec![note]).unwrap(),
+    ));
+    u.frame(Duration::ZERO);
+    for (x, y) in [(50., 22.), (25., 210.)] {
+        point(&mut u, x, y);
+        button(&mut u, PointerButton::Primary, true);
+        point(&mut u, x + 15., y + 12.);
+        u.frame(Duration::ZERO);
+        button(&mut u, PointerButton::Primary, false);
+    }
+    let delta = Vec2::new(15., 12.);
+    assert_eq!(
+        edits.get(),
+        vec![
+            Edit::Move(members, delta),
+            Edit::Move(Selection::from([4]), delta)
+        ]
+    );
+}
+
+#[test]
+fn comment_dialog_commits_only_on_confirmation() {
+    let (mut u, edits, _) = ui();
+    u.set_focus(Some(u.root()));
+    for action in [NamedKey::Escape, NamedKey::Enter] {
+        for text in ["c", "source"] {
+            u.handle_input(InputEvent::Key {
+                key: Key::Character(text.into()),
+                pressed: true,
+                repeat: false,
+                text: Some(text.into()),
+            });
+            u.frame(Duration::ZERO);
+        }
+        assert!(edits.get().is_empty());
+        key(&mut u, action);
+        u.frame(Duration::ZERO);
+        assert!(u.layers().is_empty());
+    }
+    assert_eq!(
+        edits.get(),
+        vec![Edit::Comment(Point::new(300., 150.), "source".into())]
+    );
+}
+
+fn character(u: &mut Ui, c: &str) {
+    u.handle_input(InputEvent::Key {
+        key: Key::Character(c.into()),
+        pressed: true,
+        repeat: false,
+        text: Some(c.into()),
+    });
+}
+fn click(u: &mut Ui, x: f32, y: f32) {
+    point(u, x, y);
+    button(u, PointerButton::Primary, true);
+    button(u, PointerButton::Primary, false);
+}
+#[test]
+fn clipboard_preserves_only_internal_structure_and_remaps_ids() {
+    let graph = Graph::annotated(
+        nodes(),
+        vec![link(0, 1), link(1, 2)],
+        vec![Group {
+            title: "Grup".into(),
+            members: Selection::from([0, 1]),
+        }],
+        vec![Comment {
+            id: 3,
+            text: "🗻\nölçü".into(),
+            rect: Rect::from_xywh(0., 0., 40., 30.),
+        }],
+    )
+    .unwrap();
+    let part = graph.fragment(&Selection::from([0, 1, 3]));
+    let data = part.clipboard_text().unwrap();
+    assert_eq!(Fragment::from_clipboard(&data).unwrap(), part);
+    assert!(graph.fragment(&Selection::new()).clipboard_text().is_none());
+    assert!(graph.fragment(&Selection::from([1, 2])).groups.is_empty());
+    assert!(part.clone().placed(u64::MAX, Vec2::ZERO).is_none());
+    let copy = part.clone().placed(10, Vec2::new(8., 15.)).unwrap();
+    assert_eq!(copy.links, vec![link(10, 11)]);
+    assert_eq!(copy.groups[0].members, Selection::from([10, 11]));
+    assert_eq!(copy.comments[0].id, 12);
+    assert_eq!(copy.comments[0].rect.min, Point::new(8., 15.));
+    assert!(Fragment::from_clipboard("foreign text").is_none());
+    assert!(
+        Fragment::from_clipboard(&data.replace("astra-nodegraph/1", "astra-nodegraph/2")).is_none()
+    );
+    let mut broken = part;
+    broken.links.push(link(1, 2));
+    assert!(Fragment::from_clipboard(&broken.clipboard_text().unwrap()).is_none());
+    broken.links.clear();
+    broken.nodes[0].rect.max.x = f32::MAX;
+    assert!(Fragment::from_clipboard(&broken.clipboard_text().unwrap()).is_none());
+}
+
+#[test]
+fn paste_shortcut_uses_pointer_and_empty_copy_keeps_previous_clipboard() {
+    let (mut u, edits, graph) = ui();
+    click(&mut u, 70., 95.);
+    let command = astra_core::Modifiers {
+        ctrl: true,
+        logo: true,
+        ..Default::default()
+    };
+    u.handle_input(InputEvent::Modifiers(command));
+    character(&mut u, "c");
+    click(&mut u, 310., 250.);
+    character(&mut u, "c");
+    character(&mut u, "v");
+    let fragment = graph.get().fragment(&Selection::from([0]));
+    assert_eq!(
+        edits.get(),
+        vec![Edit::Paste(fragment, Point::new(310., 250.))]
+    );
+    assert!(u.layers().is_empty());
+}
+
+#[test]
+fn select_and_remove_a_link_in_either_style() {
+    let (mut u, edits, graph) = ui();
+    let mut data = nodes();
+    data[2].rect = data[2].rect.translate(Vec2::new(0., 100.));
+    graph.set(Rc::new(Graph::new(data, vec![link(1, 2)]).unwrap()));
+    u.frame(Duration::ZERO);
+    // Near t=0.2, the curve passes through (360,125), the line through (360,140).
+    click(&mut u, 360., 125.);
+    key(&mut u, NamedKey::Delete);
+    character(&mut u, "l");
+    u.frame(Duration::ZERO);
+    click(&mut u, 360., 140.);
+    key(&mut u, NamedKey::Backspace);
+    button(&mut u, PointerButton::Secondary, true);
+    button(&mut u, PointerButton::Secondary, false);
+    assert_eq!(edits.get(), vec![Edit::Disconnect(link(1, 2)); 3]);
+}
+
+#[test]
+fn persistent_source_can_feed_two_inputs_until_escape() {
+    let (mut u, edits, _) = ui();
+    u.handle_input(InputEvent::Modifiers(astra_core::Modifiers {
+        shift: true,
+        ..Default::default()
+    }));
+    click(&mut u, 140., 115.);
+    u.handle_input(InputEvent::Modifiers(Default::default()));
+    click(&mut u, 220., 115.);
+    click(&mut u, 420., 115.);
+    key(&mut u, NamedKey::Escape);
+    click(&mut u, 220., 115.);
+    assert_eq!(
+        edits.get(),
+        vec![Edit::Connect(link(0, 1)), Edit::Connect(link(0, 2))]
+    );
+}
+
+#[test]
+fn drop_filters_by_direction_and_type_and_keeps_original_indices() {
+    let types = vec![
+        NodeType {
+            title: "Source".into(),
+            category: "Terrain/Generators".into(),
+            inputs: vec![],
+            outputs: vec![Port::new("Height")],
+        },
+        NodeType {
+            title: "Colour".into(),
+            category: "Other".into(),
+            inputs: vec![Port::new("Colour")],
+            outputs: vec![],
+        },
+        NodeType {
+            title: "Blend".into(),
+            category: "Terrain/Mix".into(),
+            inputs: vec![Port::new("Colour"), Port::new("Height")],
+            outputs: vec![],
+        },
+    ];
+    let (mut u, edits, graph) = editor_ui(Some(types));
+    for (x, input, kind, port) in [(140., false, 2, 1), (420., true, 0, 0)] {
+        point(&mut u, x, 115.);
+        button(&mut u, PointerButton::Primary, true);
+        point(&mut u, 300., 240.);
+        button(&mut u, PointerButton::Primary, false);
+        u.frame(Duration::ZERO);
+        assert_eq!(u.layers().len(), 1);
+        for k in [
+            NamedKey::ArrowRight,
+            NamedKey::Enter,
+            NamedKey::Backspace,
+            NamedKey::ArrowLeft,
+            NamedKey::Enter,
+            NamedKey::Enter,
+            NamedKey::Enter,
+        ] {
+            key(&mut u, k);
+            u.frame(Duration::ZERO);
+        }
+        assert!(u.layers().is_empty());
+        assert_eq!(
+            edits.get().last(),
+            Some(&Edit::AddConnected {
+                kind,
+                port,
+                input,
+                socket: Socket {
+                    node: if input { 2 } else { 0 },
+                    port: 0
+                },
+                at: Point::new(300., 240.)
+            })
+        );
+    }
+    assert_eq!(edits.get().len(), 2);
+    assert_eq!(graph.get().links(), &[link(1, 2)]);
+}
+
+#[test]
+fn nested_picker_searches_every_category_and_escape_returns_to_parent() {
+    let types = ["Terrain/Sources", "Terrain/Filters", "Outputs"]
+        .into_iter()
+        .zip(["Hills", "Blend", "Contour map"])
+        .map(|(category, title)| NodeType {
+            title: title.into(),
+            category: category.into(),
+            inputs: vec![],
+            outputs: vec![],
+        })
+        .collect();
+    let (mut u, edits, _) = editor_ui(Some(types));
+    u.set_focus(Some(u.root()));
+    for action in [
+        NamedKey::Insert,
+        NamedKey::Enter,
+        NamedKey::Enter,
+        NamedKey::Escape,
+    ] {
+        key(&mut u, action);
+        u.frame(Duration::ZERO);
+        assert_eq!(u.layers().len(), 1);
+    }
+    for c in ["c", "t", "m"] {
+        character(&mut u, c);
+        u.frame(Duration::ZERO);
+    }
+    key(&mut u, NamedKey::Enter);
+    assert_eq!(edits.get(), vec![Edit::Add(2, Point::new(300., 150.))]);
+    assert!(u.layers().is_empty());
+}

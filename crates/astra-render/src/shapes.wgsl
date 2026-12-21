@@ -3,7 +3,7 @@
 // shape or glyph as a quad, so paint order is instance order.
 //
 // Coordinates are physical pixels with the origin at the top-left. Colours arrive
-// premultiplied and sRGB-encoded; the target is a non-sRGB format, so blending happens in
+// premultiplied (except gradient stops) and sRGB-encoded; the target is a non-sRGB format, so blending happens in
 // sRGB-encoded space (see the colour notes in astra-core).
 
 struct Globals {
@@ -14,10 +14,13 @@ struct Globals {
 @group(0) @binding(0) var<uniform> globals: Globals;
 // Glyph coverage, one byte per texel.
 @group(0) @binding(1) var atlas: texture_2d<f32>;
+@group(0) @binding(2) var color_atlas: texture_2d<f32>;
 
 const KIND_SHADOW: f32 = 1.0;
 const KIND_GLYPH: f32 = 2.0;
 const KIND_LINE: f32 = 3.0;
+const KIND_GRADIENT: f32 = 4.0;
+const KIND_LAYER: f32 = 5.0;
 
 // Must match `Instance` in prepare.rs.
 struct InstanceIn {
@@ -107,14 +110,30 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let kind = in.params.z;
 
     var color: vec4<f32>;
-    if kind > KIND_LINE - 0.5 {
+    if kind > KIND_LAYER - 0.5 {
+        // A layer draw temporarily binds its RGBA view in the colour atlas slot.
+        let uv = (in.pixel - in.shape.xy) / (in.shape.zw - in.shape.xy);
+        let size = textureDimensions(color_atlas);
+        let texel = min(vec2<u32>(uv * vec2<f32>(size)), size - vec2<u32>(1u));
+        color = textureLoad(color_atlas, vec2<i32>(texel), 0);
+    } else if kind > KIND_GRADIENT - 0.5 {
+        // Normalise in the original shape, even when only part of the quad is visible.
+        let uv = (in.pixel - in.shape.xy) / (in.shape.zw - in.shape.xy);
+        let t = select(uv.x, uv.y, in.params.w > 0.5);
+        let stop = clamp(mix(in.fill, in.border_color, t), vec4<f32>(0.0), vec4<f32>(1.0));
+        color = vec4<f32>(stop.rgb * stop.a, stop.a);
+    } else if kind > KIND_LINE - 0.5 {
         let d = segment_distance(in.pixel, in.shape.xy, in.shape.zw) - in.params.x;
         color = in.fill * coverage(d);
     } else if kind > KIND_GLYPH - 0.5 {
         // Glyph: quads sit on whole pixels, so each pixel maps to exactly one texel and no
         // filtering is needed. `shape.xy` is the offset from pixel to texel.
         let texel = vec2<i32>(floor(in.pixel + in.shape.xy));
-        color = in.fill * textureLoad(atlas, texel, 0).r;
+        if in.params.w > 0.5 {
+            color = textureLoad(color_atlas, texel, 0) * in.fill.a;
+        } else {
+            color = in.fill * textureLoad(atlas, texel, 0).r;
+        }
     } else if kind > KIND_SHADOW - 0.5 {
         // Shadow: the shape's coverage blurred by a Gaussian, approximated by applying the
         // Gaussian's cumulative distribution to the signed distance. Exact for straight

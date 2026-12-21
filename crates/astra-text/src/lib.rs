@@ -5,10 +5,8 @@
 //! - Fonts: the system's installed fonts, fonts the application registers, and fallback
 //!   for characters a font lacks.
 //! - Shaping and paragraph layout: line breaking, alignment, bidirectional text.
-//! - Glyph rasterisation into coverage masks that the renderer packs into its atlas.
-//!
-//! Still to come: ellipsis, rich text spans, and the editing model (cursor, selection,
-//! hit-testing, IME composition), each in the milestone that first needs it.
+//! - Glyph rasterisation into coverage masks and premultiplied colour images.
+//! - Rich spans, ellipsis, caret geometry and single-line or multiline editing.
 //!
 //! # Does not own
 //!
@@ -39,6 +37,6 @@ mod layout;
 mod raster;
 
 pub use editing::{Movement, TextEditor};
-pub use fonts::{FontSystem, LayoutOptions};
+pub use fonts::{FontSystem, LayoutOptions, TextSpan};
 pub use layout::{GlyphRun, PositionedGlyph, RunFont, TextLayout};
-pub use raster::{GlyphKey, GlyphPlacement, GlyphRasterizer, SUBPIXEL_STEPS};
+pub use raster::{GlyphFormat, GlyphKey, GlyphPlacement, GlyphRasterizer, SUBPIXEL_STEPS};

@@ -1,6 +1,6 @@
-//! Glyph rasterisation into 8-bit coverage masks.
+//! Glyph rasterisation into coverage masks and premultiplied colour images.
 
-use swash::scale::{Render, ScaleContext, Source};
+use swash::scale::{Render, ScaleContext, Source, StrikeWith, image::Content};
 use swash::zeno::{Angle, Format, Transform, Vector};
 
 use crate::GlyphRun;
@@ -72,7 +72,16 @@ pub struct GlyphPlacement {
     pub height: u32,
 }
 
-/// Rasterises glyphs into coverage masks: one byte per pixel, 0 transparent, 255 opaque.
+/// Format of a rasterised glyph.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum GlyphFormat {
+    /// One byte of coverage per pixel.
+    Mask,
+    /// Four premultiplied sRGB bytes per pixel, in RGBA order.
+    Color,
+}
+
+/// Rasterises both traditional outlines and embedded colour glyphs.
 pub struct GlyphRasterizer {
     context: ScaleContext,
     hinting: bool,
@@ -100,15 +109,32 @@ impl GlyphRasterizer {
     }
 
     /// Rasterises `key`'s glyph from `run` into `out`, replacing its contents, and
-    /// returns where the image goes. Returns `None` if the glyph has no outline (a space,
-    /// or a colour glyph, which is not supported yet) or the font cannot be read. A glyph
-    /// with an outline but no visible pixels gives a zero-sized placement.
+    /// returns where the image goes. This mask-only API extracts the alpha
+    /// channel of colour glyphs. Use [Self::rasterize_image] to keep their colours.
     pub fn rasterize(
         &mut self,
         run: &GlyphRun<'_>,
         key: &GlyphKey,
         out: &mut Vec<u8>,
     ) -> Option<GlyphPlacement> {
+        let (placement, format) = self.rasterize_image(run, key, out)?;
+        if format == GlyphFormat::Color {
+            for i in 0..out.len() / 4 {
+                out[i] = out[4 * i + 3];
+            }
+            out.truncate(out.len() / 4);
+        }
+        Some(placement)
+    }
+
+    /// Prefer colour layers or a bitmap strike when present, falling back to an
+    /// ordinary outline. Missing glyph images return `None`.
+    pub fn rasterize_image(
+        &mut self,
+        run: &GlyphRun<'_>,
+        key: &GlyphKey,
+        out: &mut Vec<u8>,
+    ) -> Option<(GlyphPlacement, GlyphFormat)> {
         let font = run.font();
         let font_ref = swash::FontRef::from_index(font.data, font.index as usize)?;
         let mut scaler = self
@@ -118,7 +144,11 @@ impl GlyphRasterizer {
             .hint(self.hinting)
             .normalized_coords(run.normalized_coords())
             .build();
-        let mut render = Render::new(&[Source::Outline]);
+        let mut render = Render::new(&[
+            Source::ColorOutline(0),
+            Source::ColorBitmap(StrikeWith::BestFit),
+            Source::Outline,
+        ]);
         render
             .format(Format::Alpha)
             .offset(Vector::new(
@@ -133,12 +163,30 @@ impl GlyphRasterizer {
         let image = render.render(&mut scaler, key.glyph)?;
         out.clear();
         out.extend_from_slice(&image.data);
-        Some(GlyphPlacement {
-            left: image.placement.left,
-            top: image.placement.top,
-            width: image.placement.width,
-            height: image.placement.height,
-        })
+        let format = if image.content == Content::Color {
+            // Swash composites COLR layers with premultiplied alpha. PNG strikes
+            // contain straight colour and need the same conversion before blending.
+            if matches!(image.source, Source::ColorBitmap(_)) {
+                for pixel in out.as_chunks_mut::<4>().0 {
+                    let alpha = u16::from(pixel[3]);
+                    for channel in &mut pixel[..3] {
+                        *channel = ((u16::from(*channel) * alpha + 127) / 255) as u8;
+                    }
+                }
+            }
+            GlyphFormat::Color
+        } else {
+            GlyphFormat::Mask
+        };
+        Some((
+            GlyphPlacement {
+                left: image.placement.left,
+                top: image.placement.top,
+                width: image.placement.width,
+                height: image.placement.height,
+            },
+            format,
+        ))
     }
 }
 

@@ -283,6 +283,38 @@ pub struct Window {
 }
 
 impl Window {
+    /// Open a native chooser attached to this window. Run on the UI thread.
+    /// A cancelled or unavailable dialog returns no path.
+    pub fn pick_path(&self, request: &astra_core::FileDialogRequest) -> Option<std::path::PathBuf> {
+        use astra_core::FileDialogMode;
+        let mut dialog = rfd::FileDialog::new()
+            .set_parent(self)
+            .set_title(&request.title);
+        let path = &request.current;
+        if request.mode == FileDialogMode::Folder || path.is_dir() {
+            dialog = dialog.set_directory(path);
+        } else {
+            if let Some(parent) = path.parent() {
+                dialog = dialog.set_directory(parent);
+            }
+            if let Some(name) = path.file_name().and_then(|name| name.to_str()) {
+                dialog = dialog.set_file_name(name);
+            }
+        }
+        if request.mode != FileDialogMode::Folder {
+            for (name, extensions) in &request.filters {
+                if !extensions.is_empty() {
+                    dialog = dialog.add_filter(name, extensions);
+                }
+            }
+        }
+        match request.mode {
+            FileDialogMode::Open => dialog.pick_file(),
+            FileDialogMode::Save => dialog.save_file(),
+            FileDialogMode::Folder => dialog.pick_folder(),
+        }
+    }
+
     /// The window's identifier, as passed to [`Application::window_event`].
     #[must_use]
     pub fn id(&self) -> WindowId {

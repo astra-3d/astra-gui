@@ -23,18 +23,30 @@
 //! Widget behaviour or painting. A style struct says what a widget looks like, not how
 //! it is drawn. Widgets must not hard-code a colour or a metric; they read them from here.
 
+mod canvas;
+pub use canvas::{CanvasStyle, GraphStyle};
 mod chrome;
+mod document;
+mod dropdown;
+mod editors;
+pub use document::DocumentStyle;
+pub use dropdown::DropdownStyle;
+pub use editors::EditorStyle;
 mod palette;
 mod scale;
+mod settings;
+mod spinner;
 mod theme;
 mod widgets;
 
 pub use chrome::{IconButtonStyle, NavItemStyle, TitleBarStyle, WindowButtonStyle};
 pub use palette::{Palette, name_color};
 pub use scale::{Sanitized, UiScale};
+pub use settings::SettingsStyle;
+pub use spinner::SpinnerStyle;
 pub use theme::{Anchors, Look, Metrics, Motion, Theme, ThemeKind, Typography};
 pub use widgets::{
     ButtonStyle, CardStyle, CheckStyle, ComboStyle, DropIndicator, FrameStyle, Interaction,
-    LabelStyle, PanelStyle, PopupStyle, ScrollBarStyle, SliderStyle, Styles, TextFieldStyle,
-    TextRole, ToggleStyle, TooltipStyle,
+    LabelStyle, NumberFieldStyle, PanelStyle, PopupStyle, RangeBarStyle, ScrollBarStyle,
+    SliderStyle, Styles, TextFieldStyle, TextRole, ToggleStyle, TooltipStyle,
 };
