@@ -4,10 +4,10 @@ use crate::{Icon, TextCache, TextField, common::text_origin, icon::icon_area};
 use astra_core::{CursorIcon, NamedKey, Point, PointerButton, Rect, ScrollDelta, Vec2};
 use astra_reactive::{Scope, Signal, signal};
 use astra_render::{Border, BoxShadow, DisplayList};
-use astra_style::{DropdownStyle, TextRole};
+use astra_style::{DropdownStyle, Styles, TextRole};
 use astra_ui::{
-    ArrangeCx, Element, Event, EventCx, PaintCx, Propagation, Role, TimerId, Tween, Widget,
-    WidgetId,
+    AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, PaintCx, Propagation, Role,
+    TimerId, Tween, Widget, WidgetId,
 };
 
 type Pick = Box<dyn FnMut(&mut EventCx<'_>)>;
@@ -616,6 +616,44 @@ impl Widget for Layer {
     }
     fn value(&self) -> Option<String> {
         self.current().map(|h| self.entry(h).title.clone())
+    }
+    fn access_items(&self, _: Rect, _: &Styles) -> Vec<AccessItem> {
+        let mut out = Vec::new();
+        let current = self.current();
+        for (depth, column) in self.columns.iter().enumerate() {
+            for row in &column.rows {
+                let hit = Hit {
+                    depth,
+                    index: row.index,
+                };
+                let entry = self.entry(hit);
+                let y = column.row_y(row.index);
+                let rect = Rect::new(column.clip.x(), y, column.clip.max.x, y + row.height)
+                    .intersect(column.clip);
+                if entry.title.is_empty() || rect.is_empty() {
+                    continue;
+                }
+                let open = self.columns.len() > depth + 1 && column.active == Some(row.index);
+                out.push(AccessItem {
+                    role: if entry.heading_only() {
+                        Role::Label
+                    } else {
+                        Role::MenuItem
+                    },
+                    label: entry.title.clone(),
+                    value: (!entry.detail.is_empty()).then(|| entry.detail.clone()),
+                    state: AccessState {
+                        disabled: entry.disabled,
+                        toggled: entry.selected.then_some(true),
+                        expanded: (!entry.children.is_empty()).then_some(open),
+                        ..AccessState::default()
+                    },
+                    rect,
+                    active: current == Some(hit),
+                });
+            }
+        }
+        out
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let s = DropdownStyle::resolve(&cx.styles());

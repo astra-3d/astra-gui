@@ -29,8 +29,9 @@
 //! The loop sleeps until the OS has an event. Nothing in this crate polls or ticks; a frame
 //! is drawn only when something calls [`Window::request_redraw`] or the OS asks for one.
 
+use std::cell::RefCell;
 use std::fmt;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use astra_core::{
     CursorIcon, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect, ScrollDelta, Size,
@@ -43,6 +44,7 @@ use winit::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
 
+mod access;
 #[cfg(target_os = "macos")]
 mod macos;
 
@@ -137,6 +139,10 @@ pub enum WindowEvent {
     /// The input method composed or entered text. Arrives only while input methods are
     /// allowed with [`Window::set_ime_allowed`].
     Ime(ImeEvent),
+    /// Assistive technology started listening: call [`Platform::update_access`].
+    AccessTreeRequested,
+    /// Assistive technology asked for something to be done.
+    Access(astra_core::AccessRequest),
 }
 
 /// The application's side of the event loop.
@@ -158,12 +164,26 @@ pub trait Application {
 pub struct Platform<'a> {
     event_loop: &'a ActiveEventLoop,
     proxy: &'a EventLoopProxy<UserEvent>,
+    adapters: &'a RefCell<Vec<Adapter>>,
+}
+
+/// Connects one window to assistive technology.
+struct Adapter {
+    window: Weak<winit::window::Window>,
+    inner: accesskit_winit::Adapter,
 }
 
 /// Messages other threads send to the event loop.
-#[derive(Clone, Copy, Debug)]
+#[derive(Debug)]
 enum UserEvent {
     Exit,
+    Access(accesskit_winit::Event),
+}
+
+impl From<accesskit_winit::Event> for UserEvent {
+    fn from(event: accesskit_winit::Event) -> Self {
+        UserEvent::Access(event)
+    }
 }
 
 /// A handle that reaches the event loop from any thread. Obtain one with
@@ -196,7 +216,9 @@ impl Platform<'_> {
         let mut attributes = winit::window::Window::default_attributes()
             .with_title(options.title.clone())
             .with_inner_size(logical(options.size))
-            .with_resizable(options.resizable);
+            .with_resizable(options.resizable)
+            // Assistive technology has to be connected before the window shows.
+            .with_visible(false);
         if let Some(min) = options.min_size {
             attributes = attributes.with_min_inner_size(logical(min));
         }
@@ -211,10 +233,37 @@ impl Platform<'_> {
         if options.custom_title_bar {
             macos::add_tall_title_bar(&window);
         }
+        let window = Arc::new(window);
+        self.adapters.borrow_mut().push(Adapter {
+            window: Arc::downgrade(&window),
+            inner: accesskit_winit::Adapter::with_event_loop_proxy(
+                self.event_loop,
+                &window,
+                self.proxy.clone(),
+            ),
+        });
+        window.set_visible(true);
         Ok(Window {
-            inner: Arc::new(window),
+            inner: window,
             custom_title_bar: options.custom_title_bar,
         })
+    }
+
+    /// Tells assistive technology what `window` shows now, with `scale` physical pixels
+    /// per logical pixel of the tree. `tree` is only called while something is listening,
+    /// so calling this after every frame costs nothing otherwise.
+    pub fn update_access(
+        &self,
+        window: &Window,
+        scale: f32,
+        tree: impl FnOnce() -> astra_core::AccessTree,
+    ) {
+        let mut adapters = self.adapters.borrow_mut();
+        if let Some(adapter) = adapters.iter_mut().find(|a| a.is_for(window.inner.id())) {
+            adapter
+                .inner
+                .update_if_active(|| access::update(&tree(), &window.inner.title(), scale));
+        }
     }
 
     /// Wakes the loop at `at` even if no event arrives, or, with `None`, sleeps until the
@@ -528,6 +577,7 @@ pub fn run<A: Application>(app: &mut A) -> Result<(), PlatformError> {
         app,
         proxy: event_loop.create_proxy(),
         started: false,
+        adapters: RefCell::default(),
     };
     event_loop
         .run_app(&mut handler)
@@ -538,6 +588,13 @@ struct Handler<'a, A> {
     app: &'a mut A,
     proxy: EventLoopProxy<UserEvent>,
     started: bool,
+    adapters: RefCell<Vec<Adapter>>,
+}
+
+impl Adapter {
+    fn is_for(&self, id: winit::window::WindowId) -> bool {
+        self.window.upgrade().is_some_and(|w| w.id() == id)
+    }
 }
 
 impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
@@ -549,6 +606,7 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
             self.app.started(&Platform {
                 event_loop,
                 proxy: &self.proxy,
+                adapters: &self.adapters,
             });
         }
     }
@@ -557,12 +615,31 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
         self.app.about_to_wait(&Platform {
             event_loop,
             proxy: &self.proxy,
+            adapters: &self.adapters,
         });
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
             UserEvent::Exit => event_loop.exit(),
+            UserEvent::Access(event) => {
+                use accesskit_winit::WindowEvent as A;
+                let access = match &event.window_event {
+                    A::InitialTreeRequested => WindowEvent::AccessTreeRequested,
+                    A::ActionRequested(request) => match access::request(request) {
+                        Some(request) => WindowEvent::Access(request),
+                        None => return,
+                    },
+                    A::AccessibilityDeactivated => return,
+                };
+                let platform = Platform {
+                    event_loop,
+                    proxy: &self.proxy,
+                    adapters: &self.adapters,
+                };
+                self.app
+                    .window_event(&platform, WindowId(event.window_id), access);
+            }
         }
     }
 
@@ -573,6 +650,15 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
         event: winit::event::WindowEvent,
     ) {
         use winit::event::WindowEvent as W;
+        {
+            let mut adapters = self.adapters.borrow_mut();
+            adapters.retain(|a| a.window.strong_count() > 0);
+            for adapter in adapters.iter_mut() {
+                if let Some(window) = adapter.window.upgrade().filter(|w| w.id() == window_id) {
+                    adapter.inner.process_event(&window, &event);
+                }
+            }
+        }
         let event = match event {
             W::Resized(size) => WindowEvent::Resized {
                 width: size.width,
@@ -627,6 +713,7 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
         let platform = Platform {
             event_loop,
             proxy: &self.proxy,
+            adapters: &self.adapters,
         };
         self.app.window_event(&platform, WindowId(window_id), event);
     }

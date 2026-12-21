@@ -33,7 +33,7 @@ The widget trait and its supporting types are defined in `astra-ui` during miles
 
 **Motion.** State changes animate through the UI core's transition mechanism with durations from the theme. The widget requests no frames once it has settled.
 
-**Semantics.** A role, a name, a value where it has one, and its state, so the accessibility bridge can describe it.
+**Semantics.** `role`, `label`, `value` where it has one, and `access_state`. If the widget draws rows or items itself, list the visible ones in `access_items`; if only part of it responds to a click, override `press_point`. Offer `named(...)` where the widget can be used without a visible label. Test it in `crates/astra-widgets/tests/access.rs`.
 
 ## What often goes wrong
 

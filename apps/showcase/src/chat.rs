@@ -934,7 +934,7 @@ mod tests {
         let field = ui
             .semantics()
             .into_iter()
-            .find(|n| n.role == Role::TextInput)
+            .find(|n| n.role == Role::TextArea)
             .unwrap()
             .id;
         ui.set_focus(Some(field));

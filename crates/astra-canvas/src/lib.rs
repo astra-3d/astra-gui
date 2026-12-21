@@ -20,7 +20,7 @@ use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::{Border, DisplayList};
 use astra_style::CanvasStyle;
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 use astra_widgets::Prop;
 use std::{collections::BTreeSet, rc::Rc};
 
@@ -540,6 +540,12 @@ impl<S: Scene> Widget for Canvas<S> {
     }
     fn role(&self) -> Role {
         Role::Canvas
+    }
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            ..AccessState::default()
+        }
     }
     fn label(&self) -> Option<String> {
         Some(self.label.clone())

@@ -3,7 +3,7 @@
 use astra_layout::{Extent, SizeHint};
 use astra_render::Border;
 use astra_style::{Interaction, NavItemStyle};
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{Prop, StateTweens, TextCache, interaction, text_origin};
 use crate::icon::{Icon, icon_area};
@@ -177,6 +177,13 @@ impl Widget for NavItem {
 
     fn accepts_focus(&self) -> bool {
         true
+    }
+
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            selected: Some(self.selected.get_untracked()),
+            ..AccessState::default()
+        }
     }
 
     fn role(&self) -> Role {

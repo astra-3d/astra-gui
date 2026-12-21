@@ -16,6 +16,7 @@
 //! Anything that needs a window, a GPU, a font, or mutable global state. This crate has no
 //! dependencies and must stay that way: every other crate depends on it.
 
+mod access;
 mod color;
 mod easing;
 mod file_dialog;
@@ -24,6 +25,9 @@ mod geometry;
 mod input;
 mod window;
 
+pub use access::{
+    AccessAction, AccessItem, AccessNode, AccessRange, AccessRequest, AccessState, AccessTree, Role,
+};
 pub use color::Color;
 pub use easing::Easing;
 pub use file_dialog::{FileDialogMode, FileDialogRequest};

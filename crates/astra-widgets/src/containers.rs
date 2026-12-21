@@ -324,9 +324,13 @@ impl Form {
         self,
         rows: impl IntoIterator<Item = (T, Element)>,
     ) -> Element {
-        self.0.with(
-            rows.into_iter()
-                .flat_map(|(name, control)| [crate::Label::new(name).into(), control]),
-        )
+        self.0.with(rows.into_iter().flat_map(|(name, control)| {
+            let name = name.into();
+            let shown = name.clone();
+            [
+                crate::Label::new(shown).into(),
+                control.named_by(move || name.get_untracked()),
+            ]
+        }))
     }
 }

@@ -2,8 +2,9 @@
 
 use std::any::Any;
 
-use astra_core::{Point, Rect};
+use astra_core::{AccessItem, AccessState, Point, Rect, Role};
 use astra_layout::SizeHint;
+use astra_style::Styles;
 
 use crate::context::{ArrangeCx, EventCx, MeasureCx, PaintCx};
 use crate::event::Event;
@@ -16,40 +17,6 @@ pub enum Propagation {
     /// Handled: stop. A widget that stops a pointer press receives the pointer's events
     /// until the button is released.
     Stop,
-}
-
-/// What a widget is, for assistive technology and tests.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-#[non_exhaustive]
-#[allow(missing_docs)]
-pub enum Role {
-    #[default]
-    Generic,
-    Group,
-    Label,
-    Button,
-    CheckBox,
-    Switch,
-    RadioButton,
-    Slider,
-    SpinBox,
-    ComboBox,
-    TextInput,
-    MenuBar,
-    Menu,
-    MenuItem,
-    TabList,
-    Tab,
-    List,
-    ListItem,
-    Image,
-    Canvas,
-    Splitter,
-    ScrollArea,
-    ScrollBar,
-    Dialog,
-    ToolTip,
-    ProgressBar,
 }
 
 /// A node of the interface: draws itself, sizes and places its children, and responds to
@@ -124,6 +91,26 @@ pub trait Widget: Any {
     fn value(&self) -> Option<String> {
         None
     }
+
+    /// The widget's condition, for assistive technology: disabled, on or off, open or
+    /// shut, and the number it edits.
+    fn access_state(&self) -> AccessState {
+        AccessState::default()
+    }
+
+    /// Where assistive technology presses the widget, given its rectangle: the centre,
+    /// unless only part of it responds.
+    fn press_point(&self, rect: Rect) -> Point {
+        rect.center()
+    }
+
+    /// The things the widget draws itself that the user would count as separate, such as
+    /// the visible rows of a menu, for assistive technology. `rect` is the widget's
+    /// rectangle. Pressing an item is delivered as a click at its centre.
+    fn access_items(&self, rect: Rect, styles: &Styles) -> Vec<AccessItem> {
+        let _ = (rect, styles);
+        Vec::new()
+    }
 }
 
 /// A widget and its children, before they are part of a [`Ui`](crate::Ui).
@@ -131,7 +118,11 @@ pub struct Element {
     pub(crate) widget: Box<dyn Widget>,
     pub(crate) children: Vec<Element>,
     pub(crate) clip: bool,
+    pub(crate) name: Option<NameFn>,
 }
+
+/// Gives a name when asked.
+pub(crate) type NameFn = Box<dyn Fn() -> String>;
 
 impl Element {
     /// An element for `widget`, with no children.
@@ -140,7 +131,16 @@ impl Element {
             widget: Box::new(widget),
             children: Vec::new(),
             clip: false,
+            name: None,
         }
+    }
+
+    /// Names the widget for assistive technology if it has no label of its own: for
+    /// containers that show the name beside it, such as a form.
+    #[must_use]
+    pub fn named_by(mut self, name: impl Fn() -> String + 'static) -> Self {
+        self.name = Some(Box::new(name));
+        self
     }
 
     /// Adds a child.

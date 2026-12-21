@@ -4,7 +4,10 @@ use astra_core::{Insets, NamedKey, PointerButton, Rect};
 use astra_layout::{Align, Extent, SizeHint};
 use astra_reactive::{Signal, memo};
 use astra_style::{PopupStyle, TextRole};
-use astra_ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{
+    AccessRange, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
+    Role, Widget,
+};
 use std::{rc::Rc, time::Duration};
 
 /// A named list of commands. The handler receives the chosen index.
@@ -251,6 +254,10 @@ impl Widget for Pages {
 }
 struct Tab(NavItem);
 impl Widget for Tab {
+    fn access_state(&self) -> AccessState {
+        self.0.access_state()
+    }
+
     fn role(&self) -> Role {
         Role::Tab
     }
@@ -330,6 +337,18 @@ impl From<f32> for Prop<f32> {
     }
 }
 impl Widget for ProgressBar {
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            range: Some(AccessRange {
+                value: f64::from(self.0.get_untracked().clamp(0., 1.)) * 100.,
+                min: 0.,
+                max: 100.,
+                step: 0.,
+            }),
+            ..AccessState::default()
+        }
+    }
+
     fn role(&self) -> Role {
         Role::ProgressBar
     }
@@ -389,7 +408,7 @@ impl Widget for Toast {
         Some(self.text.clone())
     }
     fn role(&self) -> Role {
-        Role::ToolTip
+        Role::Status
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let r = cx.rect();

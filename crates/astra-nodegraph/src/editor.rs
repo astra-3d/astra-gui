@@ -4,8 +4,11 @@ use astra_core::{Color, CursorIcon, Key, NamedKey, Point, PointerButton, Rect, V
 use astra_layout::SizeHint;
 use astra_reactive::Signal;
 use astra_render::{Border, BoxShadow, DisplayList};
-use astra_style::{CanvasStyle, GraphStyle, name_color};
-use astra_ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_style::{CanvasStyle, GraphStyle, Styles, name_color};
+use astra_ui::{
+    AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
+    Role, Widget,
+};
 use astra_widgets::{Dialog, Flex, Icon, IconButton, Prop, SearchPalette, TextCache, Tooltip};
 use std::{cell::Cell, rc::Rc};
 
@@ -1123,10 +1126,57 @@ impl Widget for GraphEditor {
     fn role(&self) -> Role {
         Role::Canvas
     }
+    fn access_state(&self) -> AccessState {
+        self.canvas.access_state()
+    }
     fn label(&self) -> Option<String> {
         self.canvas.label()
     }
     fn value(&self) -> Option<String> {
         self.canvas.value()
+    }
+    fn access_items(&self, rect: Rect, styles: &Styles) -> Vec<AccessItem> {
+        let camera = self.canvas.view(rect, CanvasStyle::resolve(styles));
+        let graph = self.graph.get_untracked();
+        let selection = self.selection.get_untracked();
+        let ports = |name: &str, n: usize| {
+            let plural = if n == 1 { "" } else { "s" };
+            format!("{n} {name}{plural}")
+        };
+        let nodes = graph.nodes().iter().map(|n| {
+            let value = format!(
+                "{}, {}",
+                ports("input", n.inputs.len()),
+                ports("output", n.outputs.len())
+            );
+            (n.id, n.rect, n.title.clone(), Some(value))
+        });
+        let notes = graph
+            .comments()
+            .iter()
+            .map(|c| (c.id, c.rect, c.text.clone(), Some("Comment".to_owned())));
+        nodes
+            .chain(notes)
+            .filter_map(|(id, world, label, value)| {
+                let area = Rect::new(
+                    camera.project(rect, world.min).x,
+                    camera.project(rect, world.min).y,
+                    camera.project(rect, world.max).x,
+                    camera.project(rect, world.max).y,
+                )
+                .intersect(rect);
+                (!area.is_empty()).then(|| AccessItem {
+                    role: Role::ListItem,
+                    label,
+                    value,
+                    state: AccessState {
+                        selected: Some(selection.contains(&id)),
+                        ..AccessState::default()
+                    },
+                    rect: area,
+                    active: false,
+                })
+            })
+            .collect()
     }
 }

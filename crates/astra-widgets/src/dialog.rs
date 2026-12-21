@@ -3,9 +3,10 @@ use crate::{Button, ComboBox, Flex, RichText, Section, TextCache, TextField, com
 use astra_core::{NamedKey, PointerButton, Rect, ScrollDelta};
 use astra_layout::{Align, Extent, SizeHint};
 use astra_reactive::{Scope, Signal, signal};
-use astra_style::{DocumentStyle, PopupStyle};
+use astra_style::{DocumentStyle, PopupStyle, Styles};
 use astra_ui::{
-    ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget, WidgetId,
+    AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
+    Role, Widget, WidgetId,
 };
 use std::rc::Rc;
 
@@ -478,6 +479,38 @@ impl SearchPalette {
 impl Widget for SearchPalette {
     fn role(&self) -> Role {
         Role::List
+    }
+    fn access_items(&self, rect: Rect, styles: &Styles) -> Vec<AccessItem> {
+        let s = PopupStyle::resolve(styles);
+        let list = self.list_rect(rect, styles.theme.metrics.control_height, &s);
+        let count = ((list.height() / s.item_height) as usize).max(1);
+        let rows = self.results.iter().enumerate().skip(self.first).take(count);
+        rows.map(|(i, row)| {
+            let (label, value) = match row {
+                ResultRow::Item(item) => {
+                    let (category, title) = &self.items[*item];
+                    (title.clone(), category.clone())
+                }
+                ResultRow::Folder(name, n) => (name.clone(), format!("Folder, {n} items")),
+            };
+            AccessItem {
+                role: Role::ListItem,
+                label,
+                value: (!value.is_empty()).then_some(value),
+                state: AccessState {
+                    selected: Some(i == self.current),
+                    ..AccessState::default()
+                },
+                rect: Rect::from_xywh(
+                    list.x(),
+                    list.y() + (i - self.first) as f32 * s.item_height,
+                    list.width(),
+                    s.item_height,
+                ),
+                active: false,
+            }
+        })
+        .collect()
     }
     fn label(&self) -> Option<String> {
         Some("Search results".into())

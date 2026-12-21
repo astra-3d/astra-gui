@@ -4,7 +4,7 @@ use astra_core::{CursorIcon, NamedKey, PointerButton, Rect};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_style::CheckStyle;
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use astra_ui::Tween;
 
@@ -131,6 +131,14 @@ impl Widget for CheckBox {
 
     fn accepts_focus(&self) -> bool {
         !self.disabled.get_untracked()
+    }
+
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            toggled: Some(self.checked.get_untracked()),
+            ..AccessState::default()
+        }
     }
 
     fn role(&self) -> Role {

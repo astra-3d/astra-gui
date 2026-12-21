@@ -9,7 +9,7 @@ use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::Border;
 use astra_style::RangeBarStyle;
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 use std::ops::RangeInclusive;
 
 type Interval = (f64, f64);
@@ -324,6 +324,13 @@ impl Widget for RangeBar {
     fn accepts_focus(&self) -> bool {
         !self.disabled.get_untracked()
     }
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            ..AccessState::default()
+        }
+    }
+
     fn role(&self) -> Role {
         Role::Slider
     }

@@ -87,7 +87,9 @@ fn combos() -> Element {
             .label("Disabled")
             .disabled(true)
             .into(),
-        ComboBox::new(["Linear", "Smoothstep", "Cubic"], signal(1)).into(),
+        ComboBox::new(["Linear", "Smoothstep", "Cubic"], signal(1))
+            .named("Interpolation")
+            .into(),
     ])
 }
 
@@ -108,7 +110,9 @@ fn sliders() -> Element {
 
 fn fields() -> Element {
     Section::new("Text fields").with([
-        TextField::new(signal("Thermal erosion".to_owned())).into(),
+        TextField::new(signal("Thermal erosion".to_owned()))
+            .named("Process")
+            .into(),
         TextField::new(signal(String::new()))
             .placeholder("Search nodes")
             .into(),
@@ -177,6 +181,7 @@ fn activity() -> Element {
                 .into(),
         ]),
         TextField::new(text)
+            .named("Search")
             .disabled(disabled)
             .loading(loading)
             .into(),
@@ -376,7 +381,10 @@ fn documents() -> Element {
     let controls = Flex::column().spacing(12.).with([
         dialogs,
         Section::new("Multiline input").with([
-            TextArea::new(title).disabled(locked).into(),
+            TextArea::new(title)
+                .named("Document")
+                .disabled(locked)
+                .into(),
             TextArea::new(signal(String::new()))
                 .placeholder("Disabled")
                 .disabled(true)

@@ -10,7 +10,7 @@ use astra_reactive::Signal;
 use astra_render::DisplayList;
 use astra_style::SliderStyle;
 use astra_text::TextLayout;
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{Prop, StateTweens, TextCache, interaction, paint_frame, text_origin};
 use crate::number::NumberField;
@@ -270,12 +270,17 @@ impl Widget for Slider {
                 }
                 Propagation::Stop
             }
+            Event::SetValue(_) => self.field.event(cx, event),
             _ => Propagation::Continue,
         }
     }
     fn accepts_focus(&self) -> bool {
         self.field.accepts_focus()
     }
+    fn access_state(&self) -> AccessState {
+        self.field.access_state()
+    }
+
     fn role(&self) -> Role {
         Role::Slider
     }

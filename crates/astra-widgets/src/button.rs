@@ -2,7 +2,7 @@
 
 use astra_layout::{Extent, SizeHint};
 use astra_style::{ButtonStyle, Interaction, Styles};
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{
     Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin,
@@ -227,6 +227,14 @@ impl Widget for Button {
 
     fn accepts_focus(&self) -> bool {
         !self.disabled.get_untracked() && !self.loading.get_untracked()
+    }
+
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            busy: self.loading.get_untracked(),
+            ..AccessState::default()
+        }
     }
 
     fn role(&self) -> Role {

@@ -5,7 +5,7 @@ use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::Border;
 use astra_style::ToggleStyle;
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Tween, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Tween, Widget};
 
 use crate::common::{Prop, TextCache, interaction, text_origin};
 
@@ -15,6 +15,7 @@ use crate::common::{Prop, TextCache, interaction, text_origin};
 #[derive(Debug)]
 pub struct Toggle {
     label: Option<Prop<String>>,
+    name: Option<Prop<String>>,
     on: Signal<bool>,
     disabled: Prop<bool>,
     cache: TextCache,
@@ -26,6 +27,7 @@ impl Toggle {
     pub fn new(on: Signal<bool>) -> Self {
         Self {
             label: None,
+            name: None,
             on,
             disabled: Prop::Fixed(false),
             cache: TextCache::default(),
@@ -37,6 +39,13 @@ impl Toggle {
     #[must_use]
     pub fn label(mut self, label: impl Into<Prop<String>>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Names the switch for assistive technology where no label of its own is shown.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<Prop<String>>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -170,12 +179,21 @@ impl Widget for Toggle {
         !self.disabled.get_untracked()
     }
 
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            toggled: Some(self.on.get_untracked()),
+            ..AccessState::default()
+        }
+    }
+
     fn role(&self) -> Role {
         Role::Switch
     }
 
     fn label(&self) -> Option<String> {
-        self.label.as_ref().map(Prop::get_untracked)
+        let name = self.label.as_ref().or(self.name.as_ref());
+        name.map(Prop::get_untracked)
     }
 
     fn value(&self) -> Option<String> {

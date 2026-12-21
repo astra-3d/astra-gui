@@ -4,7 +4,7 @@ Astra is an application GUI framework for Rust, in the class of Qt: windows, wid
 
 Astra covers the GUI side of Qt (Qt Widgets and Qt GUI). It does not duplicate what the Rust standard library and ecosystem already provide well, such as networking, file I/O, serialization and threading.
 
-**Status** — M4 is implemented and tested on macOS. M5 shell controls are in the gallery with native window checks outstanding. The reactive widget tree supports typed themes, standard controls, multiline editing, rich documents and application chrome. The default showcase opens a terrain studio with the M6 graph editor. Use `--chat` for the offline chat demo, `--gallery` for the controls, shell and layout examples, and `--replica` for the Hesiod window in its reference theme. Windows and Linux windowed behaviour still needs verification.
+**Status** — M4 is implemented and tested on macOS. M5 shell controls are in the gallery with native window checks outstanding. M6 and M7 are in the studio and the gallery, and M8 has begun with accessibility. The reactive widget tree supports typed themes, standard controls, multiline editing, rich documents and application chrome. The default showcase opens a terrain studio with the M6 graph editor. Use `--chat` for the offline chat demo, `--gallery` for the controls, shell and layout examples, and `--replica` for the Hesiod window in its reference theme. Windows and Linux windowed behaviour still needs verification.
 
 ## What Astra has to be able to build, and how that is proven
 
@@ -94,7 +94,7 @@ The working rules are in the `astra-clean-room` skill. This policy is an enginee
 | **M5 Application shell** | Custom title bar with native drag and snap, menu bar and menus, splitters, panel cards, tabs, tool rail, status bar, toasts, dialogs. *The gallery exercises all shell widgets, including searchable settings, the command palette, splash screen and progress bar. The release UI benchmark is below the 4 ms budget. Native checks on Windows and Linux and final macOS title bar verification remain.* |
 | **M6 Canvas and node graph** | Pan/zoom scene, spatial index, culling, level of detail. Nodes, ports, links, groups, comments, node picker, edit requests. *Interactive in Studio. The editor supports typed connections, nested picker categories, group frames, comments, clipboard transfer, a floating toolbar and per-map undo. See remaining checks below.* |
 | **M7 Inspector and viewport** | Number fields including direct slider entry, linked sliders, sections, curve, gradient, point and colour editors. Embedded GPU viewport on the shared device. *The Inspector gallery includes NumberField, direct entry in Slider, LinkedSliders, RangeBar, ColorPicker, GradientEditor with six presets, CurveEditor, PointEditor, XYPad, VectorEditor, ArrayEditor, FilePathField and PropertyPanel. The shared-device Viewport shows a live terrain mesh in Studio and the gallery. The renderer and gesture tests run offscreen on macOS with Metal.* |
-| **M8 Parity and release** | Showcase matches the Hesiod reference. Accessibility bridge, IME, benchmarks against budgets, API docs, first published release. |
+| **M8 Parity and release** | Showcase matches the Hesiod reference. Accessibility bridge, IME, benchmarks against budgets, API docs, first published release. *In progress: the accessibility bridge is in and has been read back through macOS.* |
 
 Each milestone ends with the showcase demonstrating what it added and with its budgets measured.
 
@@ -163,8 +163,12 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 | 2026-12-21 | Composite application GPU layers in display list order and cache their textures by visible slot, layer identity and physical size. | The UI and application share a device and command encoder. An unchanged scene can reuse its pixels when the UI repaints. |
 | 2026-12-21 | Separate the reactive Viewport snapshot from the application GPU callback. | UI state stays on the UI thread. The showcase owns its terrain mesh, camera, depth buffer and shader. |
 | 2026-12-21 | Use `bytemuck` 1.25.2 (MIT option) directly in the showcase. | Its safe slice casts upload the application's numeric vertex, index and uniform arrays. |
+| 2026-12-21 | `accesskit` 0.25 (MIT or Apache-2.0) and `accesskit_winit` 0.34 (Apache-2.0) in `astra-platform`. The tree crosses the layers as plain data from `astra-core`; no other crate knows AccessKit. | It covers VoiceOver, Narrator and Orca behind one interface, and its winit adapter matches the winit in use. On Linux it adds a D-Bus client. |
+| 2026-12-21 | Assistive technology acts through the events a user causes: a press is a click on the widget, a step is an arrow key. Only setting a value has an event of its own. | A widget that works with the mouse and the keyboard works here without more code, and a disabled one stays disabled. |
 
 ## Open items
+
+- **Accessibility gaps.** The tree was read back on macOS through the system's accessibility interface; nobody has yet used it with VoiceOver, and Windows and Linux are unverified. Text fields give and take their whole text but do not report the caret, selection or words. Rows of menus, lists and conversations are present only while on screen, and Markdown is read with its marks. The curve, gradient, point and array editors are single elements.
 
 - **M6 follow-up.** The Studio demonstration keeps maps in memory. Native pointer gestures and system clipboard exchange still need hands-on checks. The navigation benchmark on Apple M1 Pro (Metal, 1440 × 860, 5,000 nodes, 10,000 local links) measured p95 frame times of 2.97 ms for pan, 4.29 ms for zoom and 4.24 ms for overview. It includes GPU completion and excludes application previews and window presentation.
 

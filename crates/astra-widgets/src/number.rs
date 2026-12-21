@@ -8,7 +8,10 @@ use astra_layout::{Extent, SizeHint};
 use astra_reactive::{Scope, Signal, signal};
 use astra_render::Border;
 use astra_style::{NumberFieldStyle, SpinnerStyle};
-use astra_ui::{Event, EventCx, KeyEvent, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{
+    AccessRange, AccessState, Event, EventCx, KeyEvent, MeasureCx, PaintCx, Propagation, Role,
+    Widget,
+};
 use std::ops::RangeInclusive;
 
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +97,15 @@ impl Numeric {
     }
 }
 
+/// The finite number `text` stands for, with a point or a comma before its decimals.
+fn parse(text: &str) -> Option<f64> {
+    text.trim()
+        .replace(',', ".")
+        .parse::<f64>()
+        .ok()
+        .filter(|v| v.is_finite())
+}
+
 #[derive(Debug)]
 struct Draft {
     scope: Scope,
@@ -114,11 +126,7 @@ impl Draft {
             if text == &self.initial {
                 return Some(self.original);
             }
-            text.trim()
-                .replace(',', ".")
-                .parse::<f64>()
-                .ok()
-                .filter(|v| v.is_finite())
+            parse(text)
         })
     }
 }
@@ -312,6 +320,9 @@ impl Widget for NumberField {
         {
             self.finish(cx, false);
         }
+        if self.draft.is_some() && matches!(e, Event::SetValue(_)) {
+            self.finish(cx, false);
+        }
         if let Some(d) = &mut self.draft {
             match e {
                 Event::FocusOut if !d.field.menu_open() => {
@@ -356,6 +367,11 @@ impl Widget for NumberField {
             return d.field.event(cx, e);
         }
         match e {
+            Event::SetValue(text) => {
+                if let Some(v) = parse(text) {
+                    self.value.set_if_changed(self.spec.snap(v));
+                }
+            }
             Event::FocusIn => self.begin(cx),
             Event::PointerMove { .. } => cx.set_cursor(CursorIcon::Text),
             Event::PointerDown {
@@ -386,6 +402,20 @@ impl Widget for NumberField {
     fn label(&self) -> Option<String> {
         Some(self.label.get_untracked())
     }
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            busy: self.loading.get_untracked(),
+            range: Some(AccessRange {
+                value: self.value.get_untracked(),
+                min: self.spec.min,
+                max: self.spec.max,
+                step: self.spec.step,
+            }),
+            ..AccessState::default()
+        }
+    }
+
     fn role(&self) -> Role {
         Role::SpinBox
     }

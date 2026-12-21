@@ -573,7 +573,7 @@ fn password_masks_graphemes_and_composition_and_hides_the_value() {
     assert!(
         ui.semantics()
             .into_iter()
-            .find(|n| n.role == Role::TextInput)
+            .find(|n| n.role == Role::PasswordInput)
             .unwrap()
             .value
             .is_none()

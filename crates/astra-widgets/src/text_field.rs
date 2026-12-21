@@ -10,7 +10,9 @@ use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_style::{Interaction, LabelStyle, Styles, TextFieldStyle, TextRole};
 use astra_text::{Movement, TextEditor, TextLayout};
-use astra_ui::{Event, EventCx, KeyEvent, MeasureCx, PaintCx, Propagation, Role, TimerId, Widget};
+use astra_ui::{
+    AccessState, Event, EventCx, KeyEvent, MeasureCx, PaintCx, Propagation, Role, TimerId, Widget,
+};
 
 use crate::common::{Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame};
 
@@ -84,6 +86,7 @@ pub struct TextInput<const MULTI: bool> {
     text_weight: Option<FontWeight>,
     text: TextSource,
     placeholder: Option<Prop<String>>,
+    name: Option<Prop<String>>,
     placeholder_weight: Option<FontWeight>,
     disabled: Prop<bool>,
     loading: Prop<bool>,
@@ -167,6 +170,7 @@ impl<const MULTI: bool> TextInput<MULTI> {
             },
             text,
             placeholder: None,
+            name: None,
             placeholder_weight: None,
             disabled: Prop::Fixed(false),
             loading: false.into(),
@@ -237,6 +241,13 @@ impl<const MULTI: bool> TextInput<MULTI> {
     #[must_use]
     pub fn loading(mut self, loading: impl Into<Prop<bool>>) -> Self {
         self.loading = loading.into();
+        self
+    }
+
+    /// Names the field for assistive technology where no label of its own is shown.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<Prop<String>>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -1033,6 +1044,13 @@ impl<const MULTI: bool> Widget for TextInput<MULTI> {
                 Propagation::Stop
             }
             Event::Key(k) if k.pressed => self.key(cx, k),
+            Event::SetValue(text) => {
+                self.editor.select_all();
+                self.editor.insert(text);
+                self.push();
+                self.refresh(cx);
+                Propagation::Stop
+            }
             Event::Ime(ime) => {
                 self.ime(cx, ime);
                 Propagation::Stop
@@ -1046,11 +1064,24 @@ impl<const MULTI: bool> Widget for TextInput<MULTI> {
     }
 
     fn role(&self) -> Role {
-        Role::TextInput
+        match (self.mask.is_some(), MULTI) {
+            (true, _) => Role::PasswordInput,
+            (false, true) => Role::TextArea,
+            (false, false) => Role::TextInput,
+        }
+    }
+
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            busy: self.loading.get_untracked(),
+            ..AccessState::default()
+        }
     }
 
     fn label(&self) -> Option<String> {
-        self.placeholder.as_ref().map(Prop::get_untracked)
+        let name = self.name.as_ref().or(self.placeholder.as_ref());
+        name.map(Prop::get_untracked)
     }
 
     fn value(&self) -> Option<String> {

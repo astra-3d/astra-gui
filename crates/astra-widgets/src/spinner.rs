@@ -3,7 +3,7 @@ use crate::Prop;
 use astra_core::{Color, Point, Rect, Size};
 use astra_layout::SizeHint;
 use astra_style::SpinnerStyle;
-use astra_ui::{MeasureCx, PaintCx, Role, Widget};
+use astra_ui::{AccessState, MeasureCx, PaintCx, Role, Widget};
 use std::f32::consts::TAU;
 
 /// A rotating activity indicator. Inactive indicators retain their layout space.
@@ -32,6 +32,13 @@ impl Spinner {
     }
 }
 impl Widget for Spinner {
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            busy: true,
+            ..AccessState::default()
+        }
+    }
+
     fn role(&self) -> Role {
         Role::ProgressBar
     }

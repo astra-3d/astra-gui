@@ -68,7 +68,7 @@ Input arrives as `InputEvent`s in logical pixels. Pointer events go to the topmo
 
 The `Ui` has a clock, set by the runner before each input (`Ui::set_time`) and by each frame. Transitions and timers start from it. A widget's timer (`EventCx::start_timer`) costs nothing while it runs: `Ui::next_timer` tells the runner when to wake.
 
-`Ui::semantics` lists every widget with its role, label, rectangle, depth and focus state: the shape the accessibility bridge will consume in M8.
+`Ui::semantics` lists every widget with its role, label, rectangle, depth and focus state, for tests. `Ui::access_tree` is the fuller view for assistive technology; see [Accessibility](#accessibility-and-input-methods).
 
 **Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, sleeps until the next timer otherwise (`Platform::wake_at` from `Application::about_to_wait`), and updates the window's cursor. It gives the `Ui` the system clipboard, and allows input methods while the focused widget declares a caret area (`EventCx::set_text_input`), placing their candidate window by it.
 
@@ -225,7 +225,20 @@ Information flows both ways as plain data from `astra-core`, so widgets never se
 
 ## Accessibility and input methods
 
-Each widget exposes a semantic role, name, value and state from M3, even before a platform bridge exists, so the tree does not need to be redesigned for it. The text field composes through input methods already; the bridge to platform accessibility APIs, and testing input methods on each platform, land in M8.
+Each widget describes itself through the `Widget` trait: `role`, `label`, `value` and `access_state` (disabled, busy, on or off, selected, expanded, numeric range). A widget that draws several things itself, such as a menu's rows or a graph's nodes, lists the visible ones in `access_items`. A container that shows a control's name beside it passes the name on with `Element::named_by`, as `Form` does.
+
+```
+widgets ──► Ui::access_tree ──► AccessTree ──► Platform::update_access ──► AccessKit ──► the system
+Ui::access ◄── AccessRequest ◄── WindowEvent::Access ◄──────────────────────┘
+```
+
+`AccessTree` and `AccessRequest` are plain data in `astra-core`; only `astra-platform` knows AccessKit. The runner offers a tree after each frame, and it is built only while something is listening. Widgets without area, such as the pages behind the open tab, are left out.
+
+Requests become the events a user would cause: a press is a click at the widget's `press_point`, a step an arrow key. They cannot reach below an open dialog or menu. A new value arrives as `Event::SetValue`, written as the user would type it. A masked field never reveals its text.
+
+A test in the showcase walks every page of every view and fails if a control has no name.
+
+The text field composes through input methods; testing them on each platform is still to do.
 
 ## Errors and unsafe
 
@@ -342,5 +355,5 @@ Each is evaluated and pinned, with `cargo add`, in the milestone that first need
 | Graph clipboard fragments | `serde` and `serde_json` | M6 |
 | Password grapheme boundaries | `unicode-segmentation` | M4 |
 | Native file dialogs | `rfd` | M7 |
-| Accessibility bridge | `accesskit` | M8 |
+| Accessibility bridge | `accesskit` 0.25 with `accesskit_winit` 0.34 (in use) | M8 |
 | Theme serialization | `serde`, optional | M4 |

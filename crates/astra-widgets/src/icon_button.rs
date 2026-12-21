@@ -4,7 +4,7 @@ use astra_core::{CursorIcon, NamedKey, PointerButton};
 use astra_layout::{Extent, SizeHint};
 use astra_render::Border;
 use astra_style::{IconButtonStyle, Interaction};
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
+use astra_ui::{AccessState, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{Prop, StateTweens, interaction};
 use crate::icon::{Icon, icon_area};
@@ -166,6 +166,15 @@ impl Widget for IconButton {
 
     fn accepts_focus(&self) -> bool {
         !self.disabled.get_untracked() && !self.loading.get_untracked()
+    }
+
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            busy: self.loading.get_untracked(),
+            toggled: self.selected.as_ref().map(Prop::get_untracked),
+            ..AccessState::default()
+        }
     }
 
     fn role(&self) -> Role {

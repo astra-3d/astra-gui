@@ -4,9 +4,10 @@ use astra_core::{Color, CursorIcon, NamedKey, Point, PointerButton, Rect, Size, 
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::{Border, BoxShadow, DisplayList};
-use astra_style::{ComboStyle, DropIndicator, Interaction, PopupStyle, ScrollBarStyle};
+use astra_style::{ComboStyle, DropIndicator, Interaction, PopupStyle, ScrollBarStyle, Styles};
 use astra_ui::{
-    ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget, WidgetId,
+    AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
+    Role, Widget, WidgetId,
 };
 
 use crate::common::{
@@ -41,6 +42,7 @@ impl From<Vec<String>> for Prop<Vec<String>> {
 #[derive(Debug)]
 pub struct ComboBox {
     label: Option<Prop<String>>,
+    name: Option<Prop<String>>,
     options: Prop<Vec<String>>,
     selected: Signal<usize>,
     disabled: Prop<bool>,
@@ -55,6 +57,7 @@ impl ComboBox {
     pub fn new(options: impl Into<Prop<Vec<String>>>, selected: Signal<usize>) -> Self {
         Self {
             label: None,
+            name: None,
             options: options.into(),
             selected,
             disabled: Prop::Fixed(false),
@@ -69,6 +72,13 @@ impl ComboBox {
     #[must_use]
     pub fn label(mut self, label: impl Into<Prop<String>>) -> Self {
         self.label = Some(label.into());
+        self
+    }
+
+    /// Names the combo box for assistive technology where no label of its own is shown.
+    #[must_use]
+    pub fn named(mut self, name: impl Into<Prop<String>>) -> Self {
+        self.name = Some(name.into());
         self
     }
 
@@ -254,6 +264,11 @@ impl Widget for ComboBox {
                 }
                 Propagation::Stop
             }
+            // The list gives focus back when it closes.
+            Event::FocusIn => {
+                self.popup = None;
+                Propagation::Continue
+            }
             _ => Propagation::Continue,
         }
     }
@@ -262,12 +277,25 @@ impl Widget for ComboBox {
         !self.disabled.get_untracked()
     }
 
+    fn access_state(&self) -> AccessState {
+        AccessState {
+            disabled: self.disabled.get_untracked(),
+            expanded: Some(self.popup.is_some()),
+            ..AccessState::default()
+        }
+    }
+
     fn role(&self) -> Role {
         Role::ComboBox
     }
 
     fn label(&self) -> Option<String> {
-        self.label.as_ref().map(Prop::get_untracked)
+        let name = self.label.as_ref().or(self.name.as_ref());
+        name.map(Prop::get_untracked)
+    }
+
+    fn press_point(&self, rect: Rect) -> Point {
+        self.box_rect(rect).center()
     }
 
     fn value(&self) -> Option<String> {
@@ -466,6 +494,17 @@ impl PopupList {
         ))
     }
 
+    /// The row `row` places below the first one shown, `reserve` narrower for the bar.
+    fn row_rect(rect: Rect, style: &PopupStyle, row: usize, reserve: f32) -> Rect {
+        let inset = style.border_width + style.padding;
+        Rect::from_xywh(
+            rect.min.x + inset,
+            rect.min.y + inset + row as f32 * style.item_height,
+            (rect.width() - 2.0 * inset - reserve).max(0.),
+            style.item_height,
+        )
+    }
+
     fn item_at(&self, cx: &EventCx<'_>, style: &PopupStyle, y: f32) -> Option<usize> {
         let top = cx.rect().min.y + style.border_width + style.padding;
         let index = ((y - top) / style.item_height).floor();
@@ -550,12 +589,7 @@ impl Widget for PopupList {
         };
         for (row, option) in self.options.iter().skip(self.first).take(count).enumerate() {
             let i = self.first + row;
-            let item = Rect::from_xywh(
-                rect.min.x + inset,
-                rect.min.y + inset + row as f32 * style.item_height,
-                (rect.width() - 2.0 * inset - reserve).max(0.),
-                style.item_height,
-            );
+            let item = Self::row_rect(rect, &style, row, reserve);
             let color = if i == self.highlight {
                 cx.list()
                     .fill_rounded_rect(item, style.item_radius, style.item_highlight);
@@ -729,5 +763,23 @@ impl Widget for PopupList {
 
     fn value(&self) -> Option<String> {
         self.options.get(self.highlight).cloned()
+    }
+
+    fn access_items(&self, rect: Rect, styles: &Styles) -> Vec<AccessItem> {
+        let style = PopupStyle::resolve(styles);
+        let count = Self::count(rect, &style);
+        let rows = self.options.iter().enumerate().skip(self.first).take(count);
+        rows.map(|(i, option)| AccessItem {
+            role: Role::ListItem,
+            label: option.clone(),
+            state: AccessState {
+                selected: Some(i == self.selected.get_untracked()),
+                ..AccessState::default()
+            },
+            rect: Self::row_rect(rect, &style, i - self.first, 0.0),
+            active: i == self.highlight,
+            ..AccessItem::default()
+        })
+        .collect()
     }
 }

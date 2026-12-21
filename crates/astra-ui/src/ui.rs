@@ -6,8 +6,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use astra_core::{
-    CursorIcon, FileDialogRequest, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size,
-    WindowAction, WindowChrome,
+    CursorIcon, FileDialogRequest, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Role,
+    Size, WindowAction, WindowChrome,
 };
 use astra_layout::SizeHint;
 use astra_reactive::{Scope, Signal, Tracker, signal};
@@ -17,7 +17,7 @@ use astra_text::FontSystem;
 
 use crate::context::{ArrangeCx, EventCx, MeasureCx, PaintCx};
 use crate::event::{Event, InputEvent, KeyEvent};
-use crate::widget::{Element, Propagation, Role, Widget};
+use crate::widget::{Element, Propagation, Widget};
 
 type FilePicker = Box<dyn FnMut(&FileDialogRequest) -> Option<PathBuf>>;
 
@@ -25,8 +25,8 @@ type FilePicker = Box<dyn FnMut(&FileDialogRequest) -> Option<PathBuf>>;
 /// widget's id is never reused for another widget.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct WidgetId {
-    index: u32,
-    generation: u32,
+    pub(crate) index: u32,
+    pub(crate) generation: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,15 +35,17 @@ enum Dirt {
     Paint,
 }
 
-struct Node {
+pub(crate) struct Node {
     generation: u32,
     alive: bool,
     /// Taken out while one of its methods runs.
-    widget: Option<Box<dyn Widget>>,
+    pub(crate) widget: Option<Box<dyn Widget>>,
     parent: Option<WidgetId>,
-    children: Vec<WidgetId>,
-    clip: bool,
-    rect: Rect,
+    pub(crate) children: Vec<WidgetId>,
+    pub(crate) clip: bool,
+    /// The name to use when the widget has no label.
+    pub(crate) name: Option<crate::widget::NameFn>,
+    pub(crate) rect: Rect,
     hint: SizeHint,
     /// Own measurement or arrangement is out of date.
     layout_dirty: bool,
@@ -59,6 +61,14 @@ struct Node {
     paint_tracker: Tracker,
 }
 
+impl Node {
+    /// The widget's label, or else the name its container gave it.
+    pub(crate) fn label(&self) -> Option<String> {
+        let own = self.widget.as_ref().and_then(|w| w.label());
+        own.or_else(|| self.name.as_ref().map(|name| name()))
+    }
+}
+
 /// One entry of [`Ui::semantics`].
 #[derive(Clone, Debug, PartialEq)]
 pub struct SemanticNode {
@@ -70,6 +80,8 @@ pub struct SemanticNode {
     pub label: Option<String>,
     /// Its value, if any.
     pub value: Option<String>,
+    /// Its condition.
+    pub state: astra_core::AccessState,
     /// Its rectangle.
     pub rect: Rect,
     /// Depth in the tree; layer roots and the root are 0.
@@ -107,10 +119,10 @@ pub const MULTI_CLICK_DISTANCE: f32 = 4.0;
 /// A `Ui` does not own a window. The application runner feeds it input and draws the
 /// display list it produces; tests do the same without a window.
 pub struct Ui {
-    nodes: Vec<Node>,
+    pub(crate) nodes: Vec<Node>,
     free: Vec<u32>,
-    root: WidgetId,
-    layers: Vec<WidgetId>,
+    pub(crate) root: WidgetId,
+    pub(crate) layers: Vec<WidgetId>,
     size: Size,
     pub(crate) fonts: FontSystem,
     /// Owns every widget's scope and the UI's own signals; disposed on drop.
@@ -219,10 +231,19 @@ impl Ui {
         self.root
     }
 
-    fn node(&self, id: WidgetId) -> Option<&Node> {
+    pub(crate) fn node(&self, id: WidgetId) -> Option<&Node> {
         self.nodes
             .get(id.index as usize)
             .filter(|n| n.alive && n.generation == id.generation)
+    }
+
+    /// The widget now in slot `index` of the tree.
+    pub(crate) fn id_in_slot(&self, index: usize) -> Option<WidgetId> {
+        let node = self.nodes.get(index).filter(|n| n.alive)?;
+        Some(WidgetId {
+            index: index as u32,
+            generation: node.generation,
+        })
     }
 
     fn node_mut(&mut self, id: WidgetId) -> Option<&mut Node> {
@@ -381,6 +402,7 @@ impl Ui {
             parent,
             children: Vec::new(),
             clip: element.clip,
+            name: element.name,
             rect: Rect::ZERO,
             hint: SizeHint::default(),
             layout_dirty: true,
@@ -585,7 +607,7 @@ impl Ui {
             || !self.relayout_next.is_empty()
     }
 
-    fn tops(&self) -> impl Iterator<Item = WidgetId> + '_ {
+    pub(crate) fn tops(&self) -> impl Iterator<Item = WidgetId> + '_ {
         std::iter::once(self.root).chain(self.layers.iter().copied())
     }
 
@@ -923,7 +945,7 @@ impl Ui {
     }
 
     /// Sends `event` to `id` only. Returns whether it was handled.
-    fn dispatch_to(&mut self, id: WidgetId, event: &Event) -> Propagation {
+    pub(crate) fn dispatch_to(&mut self, id: WidgetId, event: &Event) -> Propagation {
         self.with_widget(id, |widget, ui| {
             widget.event(&mut EventCx { ui, id }, event)
         })
@@ -932,7 +954,7 @@ impl Ui {
 
     /// Sends `event` to `target`, then its ancestors until one handles it. Returns the
     /// widget that handled it.
-    fn bubble(&mut self, target: WidgetId, event: &Event) -> Option<WidgetId> {
+    pub(crate) fn bubble(&mut self, target: WidgetId, event: &Event) -> Option<WidgetId> {
         let mut cur = Some(target);
         while let Some(id) = cur {
             if self.dispatch_to(id, event) == Propagation::Stop {
@@ -1019,18 +1041,19 @@ impl Ui {
             }
         }
         let mut out = Vec::new();
-        // With a layer open, Tab stays inside the topmost layer, as in a modal dialog.
-        // Transient layers, such as tooltips, do not count.
-        let top = self
-            .layers
+        walk(self, self.active_top(), &mut out);
+        out
+    }
+
+    /// The tree that takes input: the topmost layer, as in a modal dialog, else the root.
+    /// Transient layers, such as tooltips, do not count.
+    pub(crate) fn active_top(&self) -> WidgetId {
+        self.layers
             .iter()
             .rev()
-            .find(|l| !self.transient.contains(l));
-        match top {
-            Some(&top) => walk(self, top, &mut out),
-            None => walk(self, self.root, &mut out),
-        }
-        out
+            .find(|l| !self.transient.contains(l))
+            .copied()
+            .unwrap_or(self.root)
     }
 
     fn move_focus(&mut self, backwards: bool) {
@@ -1192,6 +1215,11 @@ impl Ui {
                 }
             }
         }
+        self.settle();
+    }
+
+    /// Carries out what widgets asked for while handling an event.
+    pub(crate) fn settle(&mut self) {
         self.close_pending_layers();
         self.apply_focus_change();
         self.apply_reports();
@@ -1229,8 +1257,9 @@ impl Ui {
             out.push(SemanticNode {
                 id,
                 role: widget.role(),
-                label: widget.label(),
+                label: node.label(),
                 value: widget.value(),
+                state: widget.access_state(),
                 rect: node.rect,
                 depth,
                 focusable: widget.accepts_focus(),

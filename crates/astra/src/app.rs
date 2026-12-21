@@ -8,8 +8,8 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 use astra_core::{
-    Color, CursorIcon, Point, PointerButton, Rect, ResizeEdge, ScrollDelta, Size, WindowAction,
-    WindowChrome,
+    AccessRequest, AccessTree, Color, CursorIcon, Point, PointerButton, Rect, ResizeEdge,
+    ScrollDelta, Size, WindowAction, WindowChrome,
 };
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, RenderError, Renderer, WindowSurface};
@@ -62,6 +62,9 @@ pub struct RunReport {
     /// Frames presented. A window nobody interacts with should present only a handful:
     /// Astra draws when asked to, not continuously.
     pub frames: u64,
+    /// Input events received. Opening a window brings a couple; more than that means
+    /// somebody used it, and an idle measurement has to be repeated.
+    pub inputs: u64,
     /// Time from runner startup to the first presentation, including window and GPU setup.
     pub first_present: Option<Duration>,
     /// Time of the final presentation relative to startup, for idle checks.
@@ -211,6 +214,14 @@ trait Content {
     /// What the content has asked of the window since the last call.
     fn take_window_actions(&mut self) -> Vec<WindowAction> {
         Vec::new()
+    }
+    /// The content as assistive technology sees it.
+    fn access_tree(&self) -> AccessTree {
+        AccessTree::default()
+    }
+    /// Does what assistive technology asked; returns whether a frame is needed.
+    fn access(&mut self, _request: AccessRequest) -> bool {
+        false
     }
 }
 
@@ -372,6 +383,19 @@ impl Content for UiContent {
             UiContent::Starting { .. } => Vec::new(),
         }
     }
+
+    fn access_tree(&self) -> AccessTree {
+        match self {
+            UiContent::Running(ui) => ui.access_tree(),
+            UiContent::Starting { .. } => AccessTree::default(),
+        }
+    }
+
+    fn access(&mut self, request: AccessRequest) -> bool {
+        let ui = self.ui();
+        ui.access(request);
+        ui.needs_frame()
+    }
 }
 
 struct State {
@@ -532,10 +556,17 @@ impl<C: Content> Runner<C> {
         self.ime = area;
     }
 
+    fn update_access(&self, platform: &Platform<'_>) {
+        if let Some(state) = &self.state {
+            platform.update_access(&state.window, self.scale, || self.content.access_tree());
+        }
+    }
+
     fn input(&mut self, input: InputEvent) {
         let Some(state) = &self.state else {
             return;
         };
+        self.report.inputs += 1;
         // Widgets start transitions and timers from the time of the input.
         self.content.tick(self.started.elapsed());
         if self.content.input(input) {
@@ -640,6 +671,7 @@ impl<C: Content> Application for Runner<C> {
                     self.fail(platform, e);
                     return;
                 }
+                self.update_access(platform);
                 if let Some(limit) = self.options.exit_after_frames {
                     if self.report.frames >= limit {
                         platform.exit();
@@ -647,6 +679,17 @@ impl<C: Content> Application for Runner<C> {
                         state.window.request_redraw();
                     }
                 }
+            }
+            WindowEvent::AccessTreeRequested => self.update_access(platform),
+            WindowEvent::Access(request) => {
+                self.content.tick(self.started.elapsed());
+                if self.content.access(request)
+                    && let Some(state) = &self.state
+                {
+                    state.window.request_redraw();
+                }
+                self.sync_ime();
+                self.perform_window_actions(platform);
             }
             WindowEvent::CloseRequested => platform.exit(),
             WindowEvent::PointerMoved(p) => {

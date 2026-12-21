@@ -55,6 +55,7 @@
 //! assert_eq!(ui.frame(Duration::ZERO).1.painted, 1);
 //! ```
 
+mod access;
 mod clipboard;
 mod context;
 mod event;
@@ -62,9 +63,10 @@ mod tween;
 mod ui;
 mod widget;
 
+pub use astra_core::{AccessItem, AccessRange, AccessState, Role};
 pub use clipboard::{Clipboard, MemoryClipboard};
 pub use context::{ArrangeCx, EventCx, MeasureCx, PaintCx};
 pub use event::{Event, InputEvent, KeyEvent, TimerId};
 pub use tween::Tween;
 pub use ui::{FrameStats, MULTI_CLICK_DISTANCE, MULTI_CLICK_TIME, SemanticNode, Ui, WidgetId};
-pub use widget::{Element, Propagation, Role, Widget};
+pub use widget::{Element, Propagation, Widget};

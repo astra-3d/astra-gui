@@ -270,7 +270,10 @@ fn windowed(args: &Args) -> Result<(), String> {
     let report = astra::run_ui(options, move || view.fonts(), move || view.root(light))
         .map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
-    println!("frames presented: {}", report.frames);
+    println!(
+        "frames presented: {}, input events: {}",
+        report.frames, report.inputs
+    );
     if idle.is_some()
         && let (Some(first), Some(last)) = (report.first_present, report.last_present)
     {
@@ -347,4 +350,52 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
         gpu.adapter_summary()
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use astra::ui::Role;
+    use astra::{AccessAction, AccessRequest};
+
+    fn check(ui: &Ui, view: View, page: &str, unnamed: &mut Vec<String>) {
+        let tree = ui.access_tree();
+        assert!(tree.nodes.len() > 20, "{view:?}: {}", tree.nodes.len());
+        let mut ids: Vec<u64> = tree.nodes.iter().map(|n| n.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), tree.nodes.len(), "{view:?} {page}");
+        for n in &tree.nodes {
+            // A tab strip is known by its open tab.
+            let control = n.focusable && n.role != Role::TabList
+                || matches!(n.role, Role::Button | Role::MenuItem);
+            if control && n.label.is_none() {
+                unnamed.push(format!("{view:?} {page}: {:?} {:?}", n.role, n.value));
+            }
+        }
+    }
+
+    /// Every control of every view has a name for assistive technology and is listed once.
+    #[test]
+    fn every_control_has_a_name() {
+        let mut unnamed = Vec::new();
+        for view in [View::Studio, View::Chat, View::Gallery, View::Replica] {
+            let mut ui = Ui::with_theme(view.fonts(), view.theme(false), view.root(false));
+            ui.set_size(Size::new(1440.0, 860.0));
+            ui.frame(std::time::Duration::ZERO);
+            check(&ui, view, "", &mut unnamed);
+            // Every page behind a tab too.
+            let tabs = ui.access_tree().nodes;
+            for tab in tabs.iter().filter(|n| n.role == Role::Tab) {
+                assert!(ui.access(AccessRequest {
+                    target: tab.id,
+                    action: AccessAction::Press,
+                }));
+                ui.frame(std::time::Duration::from_secs(1));
+                let page = tab.label.as_deref().unwrap_or_default();
+                check(&ui, view, page, &mut unnamed);
+            }
+        }
+        assert!(unnamed.is_empty(), "{unnamed:#?}");
+    }
 }

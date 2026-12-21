@@ -58,6 +58,9 @@ pub enum Event {
     },
     /// The input method composed or entered text. Sent to the focused widget.
     Ime(ImeEvent),
+    /// Assistive technology gave the widget a new value, written as the user would type
+    /// it. Sent to that widget only.
+    SetValue(String),
     /// A timer the widget started with [`EventCx::start_timer`](crate::EventCx::start_timer)
     /// has run out.
     Timer(TimerId),

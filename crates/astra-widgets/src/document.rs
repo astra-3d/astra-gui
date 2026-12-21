@@ -8,9 +8,11 @@ use astra_core::{CursorIcon, NamedKey, Point, PointerButton, Rect, ScrollDelta, 
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::Border;
-use astra_style::DocumentStyle;
+use astra_style::{DocumentStyle, Styles};
 use astra_text::{FontSystem, LayoutOptions, TextLayout, TextSpan};
-use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, TimerId, Widget};
+use astra_ui::{
+    AccessItem, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, TimerId, Widget,
+};
 use std::{collections::BTreeMap, rc::Rc, sync::Arc};
 
 /// A wrapping paragraph assembled from literal runs.
@@ -504,6 +506,31 @@ impl View {
             .current
             .min(self.actions.hits.len().saturating_sub(1));
     }
+    /// The messages on screen, each with its text.
+    fn access_items(&self, rect: Rect, s: &DocumentStyle) -> Vec<AccessItem> {
+        if !matches!(self.source, Source::History(_)) {
+            return Vec::new();
+        }
+        let mut y = rect.y() + self.offset;
+        self.rows
+            .values()
+            .map(|row| {
+                let (who, text) = match &row.message {
+                    Message::User(text) => ("You", text),
+                    Message::Assistant(text) => ("Reply", text),
+                };
+                let area = Rect::new(rect.x(), y, rect.max.x, y + row.height);
+                y += row.height + 2. * s.gap;
+                AccessItem {
+                    role: Role::Group,
+                    label: who.to_owned(),
+                    value: Some(text.clone()),
+                    rect: area.intersect(rect),
+                    ..AccessItem::default()
+                }
+            })
+            .collect()
+    }
     fn scroll(&mut self, dy: f32) -> bool {
         if dy == 0. || (dy < 0. && self.follow) || (dy > 0. && self.first == 0 && self.offset >= 0.)
         {
@@ -635,6 +662,9 @@ macro_rules! widget {
             }
             fn accepts_focus(&self) -> bool {
                 true
+            }
+            fn access_items(&self, rect: Rect, styles: &Styles) -> Vec<AccessItem> {
+                self.0.access_items(rect, &DocumentStyle::resolve(styles))
             }
         }
     };
