@@ -43,6 +43,8 @@ pub struct Palette {
     pub busy: Color,
     /// Errors and destructive actions.
     pub warning: Color,
+    /// A window's close button under the pointer.
+    pub close: Color,
 }
 
 impl Palette {
@@ -80,6 +82,7 @@ impl Palette {
                 raised_hover: a.surface.mix(a.text_muted, 0.24),
                 busy: Color::from_hex(0x6CB6E8),
                 warning: Color::from_hex(0xF0736A),
+                close: Color::from_hex(0xC93A34),
             },
             ThemeKind::Light => Self {
                 anchors: *a,
@@ -97,6 +100,7 @@ impl Palette {
                 raised_hover: a.surface.mix(a.background, 0.45),
                 busy: Color::from_hex(0x1F6FA8),
                 warning: Color::from_hex(0xC0392F),
+                close: Color::from_hex(0xC93A34),
             },
         }
     }
@@ -121,6 +125,7 @@ impl Palette {
                 raised_hover: a.surface.mix(Color::WHITE, 0.20),
                 busy: Color::from_hex(0xFFB86C),
                 warning: Color::from_hex(0xFF5555),
+                close: Color::from_hex(0xC93A34),
             },
             ThemeKind::Light => Self {
                 anchors: *a,
@@ -139,6 +144,7 @@ impl Palette {
                 raised_hover: a.surface.mix(Color::WHITE, 0.85),
                 busy: Color::from_hex(0xD9822B),
                 warning: Color::from_hex(0xD9383A),
+                close: Color::from_hex(0xC93A34),
             },
         }
     }

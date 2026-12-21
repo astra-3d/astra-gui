@@ -197,11 +197,17 @@ impl Widget for Slider {
             }
             fill_rect = Some(fill);
         }
-        let label = self.label.get();
-        let label = self.label_cache.get(cx.fonts(), &label, &style.text);
         let text = self.format(value);
         let value_layout = self.value_cache.get(cx.fonts(), &text, &style.text);
         let value_x = rect.max.x - style.value_inset - value_layout.size().width;
+        let label = self.label.get();
+        let label_x = rect.min.x + style.label_inset;
+        let label = self.label_cache.get_elided(
+            cx.fonts(),
+            &label,
+            &style.text,
+            value_x - label_x - style.label_inset / 2.0,
+        );
         let label_origin = text_origin(rect, &label, rect.min.x + style.label_inset);
         let value_origin = text_origin(rect, &value_layout, value_x);
         if style.marker.a > 0.0 {

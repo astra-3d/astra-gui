@@ -7,7 +7,10 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use astra_core::{Color, CursorIcon, Point, Rect, ScrollDelta, Size};
+use astra_core::{
+    Color, CursorIcon, Point, PointerButton, Rect, ResizeEdge, ScrollDelta, Size, WindowAction,
+    WindowChrome,
+};
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, RenderError, Renderer, WindowSurface};
 use astra_style::{Theme, UiScale};
@@ -167,6 +170,10 @@ fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport,
         error: None,
         scale: 1.0,
         ime: None,
+        cursor: CursorIcon::Default,
+        edge: None,
+        pointer_held: false,
+        chrome_stale: true,
         started: Instant::now(),
     };
     astra_platform::run(&mut runner)?;
@@ -192,6 +199,12 @@ trait Content {
     fn cursor(&self) -> CursorIcon;
     /// The caret area, in logical pixels, while a widget takes text input.
     fn text_input_area(&self) -> Option<Rect>;
+    /// Tells the content about the window's frame.
+    fn set_chrome(&mut self, _chrome: WindowChrome) {}
+    /// What the content has asked of the window since the last call.
+    fn take_window_actions(&mut self) -> Vec<WindowAction> {
+        Vec::new()
+    }
 }
 
 /// The operating system's clipboard, for the widget tree. Text it does not accept is kept
@@ -335,6 +348,17 @@ impl Content for UiContent {
             UiContent::Starting { .. } => None,
         }
     }
+
+    fn set_chrome(&mut self, chrome: WindowChrome) {
+        self.ui().set_window_chrome(chrome);
+    }
+
+    fn take_window_actions(&mut self) -> Vec<WindowAction> {
+        match self {
+            UiContent::Running(ui) => ui.take_window_actions(),
+            UiContent::Starting { .. } => Vec::new(),
+        }
+    }
 }
 
 struct State {
@@ -356,6 +380,14 @@ struct Runner<C> {
     /// The caret area last given to the input method, in physical pixels; `None` while
     /// input methods are off.
     ime: Option<Rect>,
+    /// The cursor last given to the window.
+    cursor: CursorIcon,
+    /// The edge of a frameless window under the pointer.
+    edge: Option<ResizeEdge>,
+    /// Whether a pointer button is held over the content.
+    pointer_held: bool,
+    /// Whether the window's frame may have changed since the content was told about it.
+    chrome_stale: bool,
 }
 
 impl<C: Content> Runner<C> {
@@ -412,6 +444,16 @@ impl<C: Content> Runner<C> {
         let scale = self.options.ui_scale.effective(state.window.scale_factor());
         self.scale = scale;
         let logical = Size::new(frame.width as f32 / scale, frame.height as f32 / scale);
+        if std::mem::take(&mut self.chrome_stale) {
+            let chrome = state.window.chrome();
+            // The window measures in its own logical pixels, the interface in scaled ones.
+            let to_ui = state.window.scale_factor() as f32 / scale;
+            self.content.set_chrome(WindowChrome {
+                native_buttons_width: chrome.native_buttons_width * to_ui,
+                native_height: chrome.native_height * to_ui,
+                ..chrome
+            });
+        }
         let list = self.content.frame(logical, self.started.elapsed());
 
         let mut encoder = state.gpu.device.create_command_encoder(
@@ -472,17 +514,57 @@ impl<C: Content> Runner<C> {
         let Some(state) = &self.state else {
             return;
         };
-        let cursor = self.content.cursor();
         // Widgets start transitions and timers from the time of the input.
         self.content.tick(self.started.elapsed());
         if self.content.input(input) {
             state.window.request_redraw();
         }
-        let new_cursor = self.content.cursor();
-        if new_cursor != cursor {
-            state.window.set_cursor(new_cursor);
-        }
+        self.sync_cursor();
         self.sync_ime();
+    }
+
+    /// Shows the cursor for what is under the pointer: a window edge, else a widget.
+    fn sync_cursor(&mut self) {
+        let cursor = self.edge.map_or_else(|| self.content.cursor(), edge_cursor);
+        if cursor != self.cursor
+            && let Some(state) = &self.state
+        {
+            state.window.set_cursor(cursor);
+            self.cursor = cursor;
+        }
+    }
+
+    /// Carries out what widgets asked of the window.
+    fn perform_window_actions(&mut self, platform: &Platform<'_>) {
+        for action in self.content.take_window_actions() {
+            if action == WindowAction::Close {
+                platform.exit();
+            }
+            if let Some(state) = &self.state {
+                let to_window = self.scale / state.window.scale_factor() as f32;
+                state.window.perform(match action {
+                    WindowAction::ShowMenu(p) => {
+                        WindowAction::ShowMenu(Point::new(p.x * to_window, p.y * to_window))
+                    }
+                    other => other,
+                });
+            }
+        }
+    }
+
+    /// The edge at `p`, in physical pixels, of a window that has no frame to resize by.
+    fn edge_at(&self, p: Point) -> Option<ResizeEdge> {
+        let state = self.state.as_ref()?;
+        if !(self.options.window.custom_title_bar && self.options.window.resizable) {
+            return None;
+        }
+        let chrome = state.window.chrome();
+        if !chrome.draws_buttons || chrome.maximized {
+            return None;
+        }
+        let (width, height) = state.window.physical_size();
+        let border = RESIZE_BORDER * state.window.scale_factor() as f32;
+        resize_edge(p, Size::new(width as f32, height as f32), border)
     }
 }
 
@@ -513,12 +595,14 @@ impl<C: Content> Application for Runner<C> {
     fn window_event(&mut self, platform: &Platform<'_>, _window: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::Resized { width, height } => {
+                self.chrome_stale = true;
                 if let Some(state) = self.state.as_mut() {
                     state.surface.resize(&state.gpu, width, height);
                     state.window.request_redraw();
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
+                self.chrome_stale = true;
                 if let Some(state) = &self.state {
                     state.window.request_redraw();
                 }
@@ -538,15 +622,32 @@ impl<C: Content> Application for Runner<C> {
             }
             WindowEvent::CloseRequested => platform.exit(),
             WindowEvent::PointerMoved(p) => {
+                if !self.pointer_held {
+                    self.edge = self.edge_at(p);
+                }
                 let scale = self.scale;
                 self.input(InputEvent::PointerMove(Point::new(
                     p.x / scale,
                     p.y / scale,
                 )));
             }
-            WindowEvent::PointerLeft => self.input(InputEvent::PointerLeave),
+            WindowEvent::PointerLeft => {
+                self.edge = None;
+                self.input(InputEvent::PointerLeave);
+            }
             WindowEvent::PointerButton { button, pressed } => {
+                if let (Some(edge), PointerButton::Primary, Some(state)) =
+                    (self.edge, button, &self.state)
+                {
+                    // The operating system holds the pointer from here on.
+                    if pressed {
+                        state.window.perform(WindowAction::StartResize(edge));
+                    }
+                    return;
+                }
+                self.pointer_held = pressed;
                 self.input(InputEvent::PointerButton { button, pressed });
+                self.perform_window_actions(platform);
             }
             WindowEvent::Scroll(delta) => {
                 let delta = match delta {
@@ -563,16 +664,84 @@ impl<C: Content> Application for Runner<C> {
                 pressed,
                 repeat,
                 text,
-            } => self.input(InputEvent::Key {
-                key,
-                pressed,
-                repeat,
-                text,
-            }),
+            } => {
+                self.input(InputEvent::Key {
+                    key,
+                    pressed,
+                    repeat,
+                    text,
+                });
+                self.perform_window_actions(platform);
+            }
             WindowEvent::Modifiers(m) => self.input(InputEvent::Modifiers(m)),
             WindowEvent::Ime(ime) => self.input(InputEvent::Ime(ime)),
-            WindowEvent::Focused(false) => self.input(InputEvent::WindowFocusLost),
+            WindowEvent::Focused(false) => {
+                self.pointer_held = false;
+                self.input(InputEvent::WindowFocusLost);
+            }
             _ => {}
         }
+    }
+}
+
+/// How far inside a frameless window's edges it can be resized, in logical pixels.
+const RESIZE_BORDER: f32 = 5.0;
+
+/// The edge or corner of a window of `size` that `p` is within `border` of. Corners reach
+/// further along the edges, since they are hard to hit otherwise.
+fn resize_edge(p: Point, size: Size, border: f32) -> Option<ResizeEdge> {
+    let near = |reach: f32| {
+        (
+            p.y < reach,
+            p.y >= size.height - reach,
+            p.x < reach,
+            p.x >= size.width - reach,
+        )
+    };
+    let (n, s, w, e) = near(border);
+    if !(n || s || w || e) {
+        return None;
+    }
+    let (north, south, west, east) = near(border * 3.0);
+    Some(match (north, south, west, east) {
+        (true, _, true, _) => ResizeEdge::NorthWest,
+        (true, _, _, true) => ResizeEdge::NorthEast,
+        (_, true, true, _) => ResizeEdge::SouthWest,
+        (_, true, _, true) => ResizeEdge::SouthEast,
+        _ if n => ResizeEdge::North,
+        _ if s => ResizeEdge::South,
+        _ if w => ResizeEdge::West,
+        _ => ResizeEdge::East,
+    })
+}
+
+fn edge_cursor(edge: ResizeEdge) -> CursorIcon {
+    match edge {
+        ResizeEdge::North | ResizeEdge::South => CursorIcon::ResizeVertical,
+        ResizeEdge::East | ResizeEdge::West => CursorIcon::ResizeHorizontal,
+        ResizeEdge::NorthWest | ResizeEdge::SouthEast => CursorIcon::ResizeNwSe,
+        ResizeEdge::NorthEast | ResizeEdge::SouthWest => CursorIcon::ResizeNeSw,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn window_edges_and_corners_resize_and_the_inside_does_not() {
+        let at = |x, y| resize_edge(Point::new(x, y), Size::new(400.0, 300.0), 5.0);
+        assert_eq!(at(200.0, 150.0), None);
+        assert_eq!(at(200.0, 2.0), Some(ResizeEdge::North));
+        assert_eq!(at(200.0, 298.0), Some(ResizeEdge::South));
+        assert_eq!(at(1.0, 150.0), Some(ResizeEdge::West));
+        assert_eq!(at(399.0, 150.0), Some(ResizeEdge::East));
+        // A corner reaches along both of its edges, but not into the window.
+        assert_eq!(at(12.0, 2.0), Some(ResizeEdge::NorthWest));
+        assert_eq!(at(2.0, 12.0), Some(ResizeEdge::NorthWest));
+        assert_eq!(at(12.0, 12.0), None);
+        assert_eq!(at(398.0, 290.0), Some(ResizeEdge::SouthEast));
+        assert_eq!(at(3.0, 299.0), Some(ResizeEdge::SouthWest));
+        assert_eq!(at(390.0, 1.0), Some(ResizeEdge::NorthEast));
     }
 }

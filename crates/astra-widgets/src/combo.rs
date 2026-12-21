@@ -183,7 +183,10 @@ impl Widget for ComboBox {
         cx.list().push_clip(rect);
         if let Some(label) = &self.label {
             let text = label.get();
-            let layout = self.label_cache.get(cx.fonts(), &text, &style.text);
+            let room = boxed.min.x - rect.min.x - style.text_inset;
+            let layout = self
+                .label_cache
+                .get_elided(cx.fonts(), &text, &style.text, room);
             let origin = text_origin(rect, &layout, rect.min.x);
             cx.list().text(origin, &layout, style.label_color);
         }
@@ -192,12 +195,15 @@ impl Widget for ComboBox {
             .get(self.selected.get())
             .cloned()
             .unwrap_or_default();
-        let layout = self.value_cache.get(cx.fonts(), &value, &style.text);
-        let origin = text_origin(boxed, &layout, boxed.min.x + style.text_inset);
         let button = match style.indicator {
             DropIndicator::Button => paint_drop_button(cx.list(), boxed, &style),
             DropIndicator::Chevron => paint_chevron(cx.list(), boxed, &style),
         };
+        let left = boxed.min.x + style.text_inset;
+        let layout =
+            self.value_cache
+                .get_elided(cx.fonts(), &value, &style.text, button.min.x - left);
+        let origin = text_origin(boxed, &layout, left);
         cx.list().push_clip(Rect::new(
             boxed.min.x,
             boxed.min.y,

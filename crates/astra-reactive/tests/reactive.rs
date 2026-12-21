@@ -240,3 +240,18 @@ fn set_if_changed_skips_equal_values() {
     s.set_if_changed("b".into());
     assert_eq!(runs.get(), 2);
 }
+
+#[test]
+fn reading_a_memo_untracked_gives_the_new_value_and_does_not_subscribe() {
+    let source = signal(1);
+    let double = memo(move || source.get() * 2);
+    let runs = Rc::new(Cell::new(0));
+    let counter = Rc::clone(&runs);
+    effect(move || {
+        let _ = double.get_untracked();
+        counter.set(counter.get() + 1);
+    });
+    source.set(5);
+    assert_eq!(double.get_untracked(), 10);
+    assert_eq!(runs.get(), 1);
+}

@@ -21,12 +21,14 @@ mod easing;
 mod font;
 mod geometry;
 mod input;
+mod window;
 
 pub use color::Color;
 pub use easing::Easing;
 pub use font::{FontFamily, FontStyle, FontWeight, LineHeight, TextAlign, TextStyle};
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
 pub use input::{CursorIcon, ImeEvent, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
+pub use window::{ResizeEdge, WindowAction, WindowChrome};
 
 /// Linearly interpolates from `a` to `b`.
 ///

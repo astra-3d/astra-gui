@@ -118,6 +118,7 @@ struct Args {
     clicks: Vec<Point>,
     view: View,
     light: bool,
+    window_buttons: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -130,6 +131,7 @@ fn parse_args() -> Result<Args, String> {
         clicks: Vec::new(),
         view: View::Studio,
         light: false,
+        window_buttons: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -180,9 +182,11 @@ fn parse_args() -> Result<Args, String> {
             "--gallery" => args.view = View::Gallery,
             "--replica" => args.view = View::Replica,
             "--light" => args.light = true,
+            "--window-buttons" => args.window_buttons = true,
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
-                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]...] \
+                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]... \
+                            [--window-buttons]] \
                             [--gallery | --replica] [--light]"
                     .into());
             }
@@ -237,6 +241,7 @@ fn windowed(args: &Args) -> Result<(), String> {
             size: Size::new(1440.0, 860.0),
             min_size: Some(Size::new(800.0, 500.0)),
             resizable: true,
+            custom_title_bar: view == View::Studio,
         },
         ui_scale,
         background: view.background(light),
@@ -263,6 +268,11 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
         args.view.root(args.light),
     );
     ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
+    // The title bar as it is on Windows and Linux, which leave the buttons to it.
+    ui.set_window_chrome(astra::WindowChrome {
+        draws_buttons: args.window_buttons,
+        ..Default::default()
+    });
     ui.frame(std::time::Duration::ZERO);
     let mut click_frame = None;
     for &position in clicks {
@@ -277,7 +287,8 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
         ui.frame(std::time::Duration::ZERO);
         click_frame = Some(start.elapsed().as_secs_f64());
     }
-    let (list, _) = ui.frame(std::time::Duration::ZERO);
+    // Late enough for transitions to end, too early for tooltips or a blinking caret.
+    let (list, _) = ui.frame(std::time::Duration::from_millis(450));
     if let Some(took) = click_frame {
         println!("frame after the last click: {:.2} ms", took * 1e3);
     }

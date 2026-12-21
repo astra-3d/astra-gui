@@ -17,9 +17,14 @@
 //!
 //! # Built so far
 //!
-//! [`Label`], [`Button`], [`CheckBox`], [`ComboBox`], [`Slider`] (the reference's parameter slider),
-//! the containers [`Flex`], [`Panel`] and [`Section`], and [`Painter`] for custom drawing. Every widget takes its look
-//! from the theme through `astra-style`; values the application owns are signals.
+//! - Controls: [`Label`], [`Button`], [`IconButton`], [`CheckBox`], [`Toggle`],
+//!   [`ComboBox`], [`Slider`] (the reference's parameter slider), [`TextField`].
+//! - Containers: [`Flex`], [`Panel`], [`Section`], [`ScrollArea`], [`Drawer`].
+//! - Application frame: [`TitleBar`], [`NavItem`], [`Tooltip`].
+//! - Drawing: [`Icon`], and [`Painter`] for custom drawing.
+//!
+//! Every widget takes its look from the theme through `astra-style`; values the
+//! application owns are signals.
 //!
 //! ```
 //! use astra_reactive::signal;
@@ -38,11 +43,16 @@ mod check;
 mod combo;
 mod common;
 mod containers;
+mod drawer;
+mod icon;
+mod icon_button;
 mod label;
+mod nav_item;
 mod painter;
 mod scroll;
 mod slider;
 mod text_field;
+mod title_bar;
 mod toggle;
 mod tooltip;
 
@@ -51,10 +61,15 @@ pub use check::CheckBox;
 pub use combo::ComboBox;
 pub use common::{Prop, TextCache};
 pub use containers::{Flex, Panel, PanelKind, Section};
+pub use drawer::{Drawer, Side};
+pub use icon::{Icon, Stroke};
+pub use icon_button::IconButton;
 pub use label::Label;
+pub use nav_item::NavItem;
 pub use painter::Painter;
 pub use scroll::ScrollArea;
 pub use slider::Slider;
 pub use text_field::TextField;
+pub use title_bar::TitleBar;
 pub use toggle::Toggle;
 pub use tooltip::Tooltip;

@@ -3,12 +3,12 @@
 
 use astra::Insets;
 use astra::layout::Align;
-use astra::reactive::signal;
+use astra::reactive::{memo, signal};
 use astra::style::TextRole;
 use astra::ui::Element;
 use astra::widgets::{
-    Button, CheckBox, ComboBox, Flex, Label, Panel, PanelKind, ScrollArea, Section, Slider,
-    TextField, Toggle, Tooltip,
+    Button, CheckBox, ComboBox, Flex, Icon, IconButton, Label, NavItem, Panel, PanelKind,
+    ScrollArea, Section, Slider, TextField, Toggle, Tooltip,
 };
 
 const MIX: [&str; 4] = ["Replace", "Add", "Max", "Min"];
@@ -22,8 +22,8 @@ pub fn root() -> Element {
             .with(children)
     };
     let columns = Flex::row().spacing(16.0).with([
-        column(vec![buttons(), checks(), toggles()]),
-        column(vec![combos(), sliders(), fields()]),
+        column(vec![buttons(), checks(), toggles(), icons()]),
+        column(vec![combos(), sliders(), fields(), navigation()]),
         column(vec![scrolling()]),
     ]);
     Element::new(Panel::new(PanelKind::Base)).child(
@@ -104,6 +104,41 @@ fn fields() -> Element {
         TextField::new(signal("Disabled".to_owned()))
             .disabled(true)
             .into(),
+    ])
+}
+
+fn icons() -> Element {
+    let rows: Vec<Element> = Icon::ALL
+        .chunks(8)
+        .map(|row| {
+            Flex::row().spacing(4.0).with(
+                row.iter().map(|&(name, icon)| {
+                    Tooltip::new(name).with(IconButton::new(icon, name, || {}))
+                }),
+            )
+        })
+        .collect();
+    Section::new("Icons").with(rows)
+}
+
+fn navigation() -> Element {
+    let open = signal(0);
+    let row = move |i: usize, icon, name: &str, note: &str| -> Element {
+        NavItem::new(name, move || open.set(i))
+            .icon(icon)
+            .note(note)
+            .selected(memo(move || open.get() == i))
+            .into()
+    };
+    Section::new("Navigation").with([
+        row(0, Icon::CHAT, "Renderer notes", "2d"),
+        row(
+            1,
+            Icon::FOLDER,
+            "A name too long for its row ends early, before the note at its right side",
+            "14d",
+        ),
+        row(2, Icon::CLOCK, "History", "1mo"),
     ])
 }
 

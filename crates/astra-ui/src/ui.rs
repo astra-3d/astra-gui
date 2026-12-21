@@ -4,7 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use astra_core::{CursorIcon, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size};
+use astra_core::{
+    CursorIcon, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size, WindowAction,
+    WindowChrome,
+};
 use astra_layout::SizeHint;
 use astra_reactive::{Scope, Signal, Tracker, signal};
 use astra_render::DisplayList;
@@ -117,6 +120,8 @@ pub struct Ui {
     pub(crate) capture: Option<WidgetId>,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) pending_focus: Option<Option<WidgetId>>,
+    /// Whether the last press was a key, so that focus is worth pointing out.
+    pub(crate) keyboard_led: bool,
     pub(crate) pointer: Option<Point>,
     pub(crate) modifiers: Modifiers,
     pub(crate) animating: Vec<WidgetId>,
@@ -136,6 +141,12 @@ pub struct Ui {
     /// The focused widget's caret area while it takes text input, for the input method.
     pub(crate) text_input: Option<(WidgetId, Rect)>,
     pub(crate) cursor: CursorIcon,
+    /// The state of the window's frame. Title bars read it and follow it.
+    pub(crate) chrome: Signal<WindowChrome>,
+    /// What widgets asked of the window since the runner last took it.
+    pub(crate) window_actions: Vec<WindowAction>,
+    /// Widgets that asked, while being measured, to be measured again next frame.
+    pub(crate) relayout_next: Vec<WidgetId>,
     pub(crate) elapsed: Duration,
     list: DisplayList,
     list_stale: bool,
@@ -151,6 +162,7 @@ impl Ui {
     pub fn with_theme(fonts: FontSystem, theme: Theme, root: impl Into<Element>) -> Self {
         let scope = Scope::new();
         let styles = scope.run(|| signal(Rc::new(Styles::new(theme))));
+        let chrome = scope.run(|| signal(WindowChrome::default()));
         let mut ui = Self {
             nodes: Vec::new(),
             free: Vec::new(),
@@ -168,6 +180,7 @@ impl Ui {
             capture: None,
             focus: None,
             pending_focus: None,
+            keyboard_led: false,
             pointer: None,
             modifiers: Modifiers::NONE,
             animating: Vec::new(),
@@ -180,6 +193,9 @@ impl Ui {
             clipboard: Box::new(crate::MemoryClipboard::default()),
             text_input: None,
             cursor: CursorIcon::Default,
+            chrome,
+            window_actions: Vec::new(),
+            relayout_next: Vec::new(),
             elapsed: Duration::ZERO,
             list: DisplayList::new(),
             list_stale: true,
@@ -318,6 +334,7 @@ impl Ui {
         self.hover_path.retain(|&h| h != id);
         self.animating.retain(|&a| a != id);
         self.repaint_next.retain(|&a| a != id);
+        self.relayout_next.retain(|&a| a != id);
         self.timers.retain(|&(_, owner, _)| owner != id);
         let Some(node) = self.node_mut(id) else {
             return;
@@ -463,6 +480,7 @@ impl Ui {
             || !self.pending_close.is_empty()
             || !self.animating.is_empty()
             || !self.repaint_next.is_empty()
+            || !self.relayout_next.is_empty()
             || !self.reported.borrow().is_empty()
         {
             return true;
@@ -546,7 +564,9 @@ impl Ui {
     /// Whether some widget asked for animation frames.
     #[must_use]
     pub fn is_animating(&self) -> bool {
-        !self.animating.is_empty() || !self.repaint_next.is_empty()
+        !self.animating.is_empty()
+            || !self.repaint_next.is_empty()
+            || !self.relayout_next.is_empty()
     }
 
     fn tops(&self) -> impl Iterator<Item = WidgetId> + '_ {
@@ -595,6 +615,9 @@ impl Ui {
         self.fire_timers();
         for id in std::mem::take(&mut self.repaint_next) {
             self.mark_paint(id);
+        }
+        for id in std::mem::take(&mut self.relayout_next) {
+            self.mark_layout(id);
         }
         let animating = std::mem::take(&mut self.animating);
         for id in animating {
@@ -808,6 +831,18 @@ impl Ui {
         self.cursor
     }
 
+    /// Tells the interface about its window's frame. Title bars follow it.
+    pub fn set_window_chrome(&mut self, chrome: WindowChrome) {
+        self.chrome.set_if_changed(chrome);
+        self.apply_reports();
+    }
+
+    /// What widgets have asked of the window since the last call, oldest first. The
+    /// runner calls this after each input event and carries the requests out.
+    pub fn take_window_actions(&mut self) -> Vec<WindowAction> {
+        std::mem::take(&mut self.window_actions)
+    }
+
     /// The widget with keyboard focus.
     #[must_use]
     pub fn focus(&self) -> Option<WidgetId> {
@@ -987,6 +1022,17 @@ impl Ui {
         if dismisses {
             for layer in std::mem::take(&mut self.transient) {
                 self.remove(layer);
+            }
+        }
+        let keyboard_led = match input {
+            InputEvent::Key { pressed: true, .. } => true,
+            InputEvent::PointerButton { pressed: true, .. } => false,
+            _ => self.keyboard_led,
+        };
+        if keyboard_led != self.keyboard_led {
+            self.keyboard_led = keyboard_led;
+            if let Some(focus) = self.focus {
+                self.mark_paint(focus);
             }
         }
         match input {

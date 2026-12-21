@@ -1,6 +1,5 @@
 //! Push button.
 
-use astra_core::{CursorIcon, NamedKey, PointerButton};
 use astra_layout::{Extent, SizeHint};
 use astra_style::{ButtonStyle, Interaction, Styles};
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
@@ -8,6 +7,7 @@ use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 use crate::common::{
     Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin,
 };
+use crate::icon_button::{Click, click};
 
 /// A button that runs an action when clicked, or activated with Space or Enter while
 /// focused.
@@ -94,8 +94,10 @@ impl Widget for Button {
         let amounts = self.tweens.update(cx, &styles, state);
         let frame = blended_frame(|s| self.style(&styles, s).frame, state, amounts);
         let text = self.text.get();
-        let layout = self.cache.get(cx.fonts(), &text, &style.text);
         let rect = cx.rect();
+        let layout = self
+            .cache
+            .get_elided(cx.fonts(), &text, &style.text, rect.width());
         paint_frame(cx.list(), rect, &frame);
         let x = (rect.center().x - layout.size().width / 2.0).round();
         let origin = text_origin(rect, &layout, x.max(rect.min.x));
@@ -108,41 +110,13 @@ impl Widget for Button {
         if self.disabled.get_untracked() {
             return Propagation::Continue;
         }
-        match event {
-            Event::PointerMove { .. } => {
-                cx.set_cursor(CursorIcon::Pointer);
-                Propagation::Continue
-            }
-            Event::PointerDown {
-                button: PointerButton::Primary,
-                ..
-            } => {
-                self.cancelled = false;
+        match click(cx, event, &mut self.cancelled) {
+            Click::Activated => {
+                (self.on_click)();
                 Propagation::Stop
             }
-            Event::PointerUp {
-                button: PointerButton::Primary,
-                position,
-            } => {
-                if !self.cancelled && cx.rect().contains(*position) {
-                    (self.on_click)();
-                }
-                self.cancelled = false;
-                Propagation::Stop
-            }
-            Event::Key(k) if k.pressed => {
-                if k.key.is(NamedKey::Escape) && cx.is_pressed() {
-                    self.cancelled = true;
-                    cx.request_paint();
-                    Propagation::Stop
-                } else if !k.repeat && (k.key.is(NamedKey::Space) || k.key.is(NamedKey::Enter)) {
-                    (self.on_click)();
-                    Propagation::Stop
-                } else {
-                    Propagation::Continue
-                }
-            }
-            _ => Propagation::Continue,
+            Click::Handled => Propagation::Stop,
+            Click::Ignored => Propagation::Continue,
         }
     }
 

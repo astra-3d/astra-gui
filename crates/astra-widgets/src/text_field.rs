@@ -436,7 +436,11 @@ impl Widget for TextField {
         self.pull(&value);
         let disabled = self.disabled.get();
         let focused = cx.has_focus();
-        let state = interaction(cx, disabled, false);
+        // Taking text, it shows its focus after a click too.
+        let state = Interaction {
+            focused: !disabled && focused,
+            ..interaction(cx, disabled, false)
+        };
         let styles = cx.styles();
         let style = TextFieldStyle::resolve(&styles, state);
         let amounts = self.tweens.update(cx, &styles, state);

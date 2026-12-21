@@ -148,9 +148,20 @@ The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL 
 
 ## Platform
 
-`astra-platform` is the only crate with per-OS code. Besides windows and input, it owns window chrome: a frameless window reports which regions are caption, resize border or client area, so the OS still performs drag, snap and maximise.
+`astra-platform` is the only crate with per-OS code. Besides windows and input, it owns window chrome.
 
-What a custom title bar means per platform is decided in M5. The reference application only removes the native caption on Windows and keeps it on Linux and macOS; Astra should support that arrangement at minimum.
+A window created with `custom_title_bar` is filled by its content, and the application draws the title bar with the `TitleBar` widget:
+
+| | macOS | Windows and Linux |
+|---|---|---|
+| Frame | A transparent system title bar over the content | None; Windows keeps the system's shadow |
+| Window buttons | The system's own | Drawn by `TitleBar` |
+| Resizing | The system's | The runner turns presses within 5 px of an edge into a system resize |
+
+Information flows both ways as plain data from `astra-core`, so widgets never see the platform:
+
+- `WindowChrome` says how much room the system's buttons take, how tall the bar should be, whether the interface has to draw the buttons, and whether the window is maximised. The runner reads it from the window after a resize and gives it to the `Ui`, where it is a signal that title bars follow.
+- `WindowAction` is what a widget asks for: drag, resize, maximise, minimise, close, window menu. The runner collects the requests after each input event and passes them to the window. Dragging and resizing are performed by the operating system, so snapping keeps working.
 
 ## Threading
 

@@ -8,9 +8,16 @@
 //! - Window chrome: frameless windows, caption and resize hit-testing, and deferring
 //!   drag, snap and maximise to the OS so that native window management keeps working.
 //!
-//! As of M1 this crate opens windows, runs an event-driven loop and reports the window
-//! lifecycle: size, scale factor, redraw requests and close requests. Input translation
-//! arrives with the UI core in M3 and window chrome in M5.
+//! # Custom title bars
+//!
+//! With [`WindowOptions::custom_title_bar`] the content fills the whole window and the
+//! application draws the title bar:
+//!
+//! - On macOS the system's own buttons stay, over the content, and
+//!   [`Window::chrome`] says how much room they take.
+//! - On Windows and Linux the window has no frame. The application draws the window
+//!   buttons and passes what they do, and presses on the title bar and the window's
+//!   edges, to [`Window::perform`].
 //!
 //! # Does not own
 //!
@@ -27,6 +34,7 @@ use std::sync::Arc;
 
 use astra_core::{
     CursorIcon, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect, ScrollDelta, Size,
+    WindowAction, WindowChrome,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -34,6 +42,9 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy}
 use winit::raw_window_handle::{
     DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
 };
+
+#[cfg(target_os = "macos")]
+mod macos;
 
 /// How to create a window.
 #[derive(Clone, Debug, PartialEq)]
@@ -46,6 +57,9 @@ pub struct WindowOptions {
     pub min_size: Option<Size>,
     /// Whether the user can resize the window.
     pub resizable: bool,
+    /// Whether the application draws the title bar. The content then fills the whole
+    /// window; see [`Window::chrome`].
+    pub custom_title_bar: bool,
 }
 
 impl Default for WindowOptions {
@@ -55,6 +69,7 @@ impl Default for WindowOptions {
             size: Size::new(1280.0, 800.0),
             min_size: None,
             resizable: true,
+            custom_title_bar: false,
         }
     }
 }
@@ -185,11 +200,21 @@ impl Platform<'_> {
         if let Some(min) = options.min_size {
             attributes = attributes.with_min_inner_size(logical(min));
         }
+        if options.custom_title_bar {
+            attributes = without_title_bar(attributes);
+        }
         let window = self
             .event_loop
             .create_window(attributes)
             .map_err(|e| PlatformError(e.to_string()))?;
-        Ok(Window(Arc::new(window)))
+        #[cfg(target_os = "macos")]
+        if options.custom_title_bar {
+            macos::add_tall_title_bar(&window);
+        }
+        Ok(Window {
+            inner: Arc::new(window),
+            custom_title_bar: options.custom_title_bar,
+        })
     }
 
     /// Wakes the loop at `at` even if no event arrives, or, with `None`, sleeps until the
@@ -214,6 +239,37 @@ impl Platform<'_> {
     }
 }
 
+/// The content under the system's title bar, which is transparent and keeps its buttons.
+#[cfg(target_os = "macos")]
+fn without_title_bar(
+    attributes: winit::window::WindowAttributes,
+) -> winit::window::WindowAttributes {
+    use winit::platform::macos::WindowAttributesExtMacOS;
+    attributes
+        .with_titlebar_transparent(true)
+        .with_title_hidden(true)
+        .with_fullsize_content_view(true)
+}
+
+/// No frame, but still the system's shadow.
+#[cfg(target_os = "windows")]
+fn without_title_bar(
+    attributes: winit::window::WindowAttributes,
+) -> winit::window::WindowAttributes {
+    use winit::platform::windows::WindowAttributesExtWindows;
+    attributes
+        .with_decorations(false)
+        .with_undecorated_shadow(true)
+}
+
+/// No frame.
+#[cfg(not(any(target_os = "macos", target_os = "windows")))]
+fn without_title_bar(
+    attributes: winit::window::WindowAttributes,
+) -> winit::window::WindowAttributes {
+    attributes.with_decorations(false)
+}
+
 fn logical(size: Size) -> LogicalSize<f64> {
     LogicalSize::new(f64::from(size.width), f64::from(size.height))
 }
@@ -221,59 +277,111 @@ fn logical(size: Size) -> LogicalSize<f64> {
 /// A window. Cheap to clone; all clones refer to the same OS window, which closes when the
 /// last clone is dropped.
 #[derive(Clone, Debug)]
-pub struct Window(Arc<winit::window::Window>);
+pub struct Window {
+    inner: Arc<winit::window::Window>,
+    custom_title_bar: bool,
+}
 
 impl Window {
     /// The window's identifier, as passed to [`Application::window_event`].
     #[must_use]
     pub fn id(&self) -> WindowId {
-        WindowId(self.0.id())
+        WindowId(self.inner.id())
     }
 
     /// Physical pixels per logical pixel on the window's current monitor.
     #[must_use]
     pub fn scale_factor(&self) -> f64 {
-        self.0.scale_factor()
+        self.inner.scale_factor()
     }
 
     /// The inner size in physical pixels.
     #[must_use]
     pub fn physical_size(&self) -> (u32, u32) {
-        let size = self.0.inner_size();
+        let size = self.inner.inner_size();
         (size.width, size.height)
     }
 
     /// Asks for a [`WindowEvent::RedrawRequested`]. Several requests before the redraw is
     /// delivered result in one redraw.
     pub fn request_redraw(&self) {
-        self.0.request_redraw();
+        self.inner.request_redraw();
     }
 
     /// Call immediately before presenting a frame. Lets the platform pace frames to the
     /// display (it matters on Wayland, and is harmless elsewhere).
     pub fn pre_present_notify(&self) {
-        self.0.pre_present_notify();
+        self.inner.pre_present_notify();
     }
 
     /// Changes the title shown by the OS.
     pub fn set_title(&self, title: &str) {
-        self.0.set_title(title);
+        self.inner.set_title(title);
     }
 
     /// Allows or stops input method editors for this window. Allow them while a text
     /// field has focus; [`WindowEvent::Ime`] then replaces plain key text where an input
     /// method composes.
     pub fn set_ime_allowed(&self, allowed: bool) {
-        self.0.set_ime_allowed(allowed);
+        self.inner.set_ime_allowed(allowed);
     }
 
     /// Tells the input method where the caret is, in physical pixels from the content
     /// area's top-left corner, so its candidate window opens beside it.
     pub fn set_ime_cursor_area(&self, area: Rect) {
-        self.0.set_ime_cursor_area(
+        self.inner.set_ime_cursor_area(
             winit::dpi::PhysicalPosition::new(f64::from(area.min.x), f64::from(area.min.y)),
             winit::dpi::PhysicalSize::new(f64::from(area.width()), f64::from(area.height())),
         );
+    }
+
+    /// The state of the window's frame, for an interface that draws its own title bar.
+    /// Changes when the window is resized, maximised or enters full screen, each of which
+    /// sends a [`WindowEvent::Resized`].
+    #[must_use]
+    pub fn chrome(&self) -> WindowChrome {
+        let fullscreen = self.inner.fullscreen().is_some();
+        let mut chrome = WindowChrome {
+            fullscreen,
+            maximized: self.inner.is_maximized(),
+            draws_buttons: self.custom_title_bar && !cfg!(target_os = "macos"),
+            ..WindowChrome::default()
+        };
+        #[cfg(target_os = "macos")]
+        if self.custom_title_bar {
+            macos::show_tall_title_bar(&self.inner, !fullscreen);
+            if !fullscreen {
+                (chrome.native_buttons_width, chrome.native_height) =
+                    macos::title_bar_size(&self.inner);
+            }
+        }
+        chrome.draws_buttons &= !fullscreen;
+        chrome
+    }
+
+    /// Does what the interface asked. [`WindowAction::Close`] is the application's to
+    /// decide and does nothing here. Dragging and resizing must be asked for while
+    /// handling the button press that starts them.
+    pub fn perform(&self, action: WindowAction) {
+        // Platforms that cannot do one of these say so; there is nothing to fall back to.
+        let _ = match action {
+            WindowAction::StartDrag => self.inner.drag_window(),
+            WindowAction::StartResize(edge) => self.inner.drag_resize_window(direction(edge)),
+            WindowAction::ToggleMaximize => {
+                self.inner.set_maximized(!self.inner.is_maximized());
+                Ok(())
+            }
+            WindowAction::Minimize => {
+                self.inner.set_minimized(true);
+                Ok(())
+            }
+            WindowAction::ShowMenu(p) => {
+                self.inner
+                    .show_window_menu(winit::dpi::LogicalPosition::new(p.x, p.y));
+                Ok(())
+            }
+            WindowAction::Close => Ok(()),
+        };
     }
 
     /// Changes the shape of the mouse cursor over the window.
@@ -289,22 +397,24 @@ impl Window {
             CursorIcon::Move => C::Move,
             CursorIcon::ResizeHorizontal => C::EwResize,
             CursorIcon::ResizeVertical => C::NsResize,
+            CursorIcon::ResizeNwSe => C::NwseResize,
+            CursorIcon::ResizeNeSw => C::NeswResize,
             CursorIcon::NotAllowed => C::NotAllowed,
             CursorIcon::Progress => C::Progress,
         };
-        self.0.set_cursor(icon);
+        self.inner.set_cursor(icon);
     }
 }
 
 impl HasWindowHandle for Window {
     fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
-        self.0.window_handle()
+        self.inner.window_handle()
     }
 }
 
 impl HasDisplayHandle for Window {
     fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
-        self.0.display_handle()
+        self.inner.display_handle()
     }
 }
 
@@ -485,6 +595,21 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
             proxy: &self.proxy,
         };
         self.app.window_event(&platform, WindowId(window_id), event);
+    }
+}
+
+fn direction(edge: astra_core::ResizeEdge) -> winit::window::ResizeDirection {
+    use astra_core::ResizeEdge as E;
+    use winit::window::ResizeDirection as D;
+    match edge {
+        E::North => D::North,
+        E::South => D::South,
+        E::East => D::East,
+        E::West => D::West,
+        E::NorthEast => D::NorthEast,
+        E::NorthWest => D::NorthWest,
+        E::SouthEast => D::SouthEast,
+        E::SouthWest => D::SouthWest,
     }
 }
 

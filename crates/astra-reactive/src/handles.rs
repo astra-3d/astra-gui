@@ -184,6 +184,20 @@ impl<T: 'static> Memo<T> {
         self.with(T::clone)
     }
 
+    /// A copy of the value, without subscribing.
+    #[must_use]
+    pub fn get_untracked(&self) -> T
+    where
+        T: Clone,
+    {
+        runtime::update(self.id);
+        let cell = runtime::peek(self.id).unwrap_or_else(|| used_after_dispose("a memo"));
+        let cell = cell
+            .downcast_ref::<RefCell<Option<T>>>()
+            .expect("memo type");
+        cell.borrow().clone().expect("memo computed")
+    }
+
     /// Calls `f` with the value, subscribing the current computation.
     pub fn with<R>(&self, f: impl FnOnce(&T) -> R) -> R {
         runtime::update(self.id);

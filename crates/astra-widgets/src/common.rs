@@ -4,14 +4,14 @@
 use std::sync::Arc;
 
 use astra_core::{Color, Point, Rect, TextStyle, Vec2};
-use astra_reactive::Signal;
+use astra_reactive::{Memo, Signal};
 use astra_render::{Border, BoxShadow, DisplayList};
 use astra_style::{FrameStyle, Interaction, Styles};
 use astra_text::{FontSystem, LayoutOptions, TextLayout};
 use astra_ui::{PaintCx, Tween};
 
-/// A widget property: either fixed when the widget is built, or a signal the widget
-/// follows. Reading it inside a widget's measure or paint subscribes the widget, so a
+/// A widget property: either fixed when the widget is built, or a signal or memo the
+/// widget follows. Reading it inside a widget's measure or paint subscribes the widget, so a
 /// signal property updates the widget when it changes.
 #[derive(Debug)]
 pub enum Prop<T: 'static> {
@@ -19,6 +19,8 @@ pub enum Prop<T: 'static> {
     Fixed(T),
     /// A value that follows a signal.
     Signal(Signal<T>),
+    /// A value computed from signals.
+    Memo(Memo<T>),
 }
 
 impl<T: Clone + 'static> Prop<T> {
@@ -28,6 +30,7 @@ impl<T: Clone + 'static> Prop<T> {
         match self {
             Prop::Fixed(v) => v.clone(),
             Prop::Signal(s) => s.get(),
+            Prop::Memo(m) => m.get(),
         }
     }
 
@@ -37,6 +40,7 @@ impl<T: Clone + 'static> Prop<T> {
         match self {
             Prop::Fixed(v) => v.clone(),
             Prop::Signal(s) => s.get_untracked(),
+            Prop::Memo(m) => m.get_untracked(),
         }
     }
 }
@@ -46,6 +50,7 @@ impl<T: Clone + 'static> Clone for Prop<T> {
         match self {
             Prop::Fixed(v) => Prop::Fixed(v.clone()),
             Prop::Signal(s) => Prop::Signal(*s),
+            Prop::Memo(m) => Prop::Memo(*m),
         }
     }
 }
@@ -53,6 +58,12 @@ impl<T: Clone + 'static> Clone for Prop<T> {
 impl<T: 'static> From<Signal<T>> for Prop<T> {
     fn from(signal: Signal<T>) -> Self {
         Prop::Signal(signal)
+    }
+}
+
+impl<T: 'static> From<Memo<T>> for Prop<T> {
+    fn from(memo: Memo<T>) -> Self {
+        Prop::Memo(memo)
     }
 }
 
@@ -78,6 +89,8 @@ impl From<bool> for Prop<bool> {
 #[derive(Debug, Default)]
 pub struct TextCache {
     entry: Option<(String, TextStyle, Arc<TextLayout>)>,
+    /// The text cut to a width it does not fit in, and that width.
+    elided: Option<(f32, Arc<TextLayout>)>,
 }
 
 impl TextCache {
@@ -96,6 +109,30 @@ impl TextCache {
         }
         let layout = Arc::new(fonts.layout(text, style, LayoutOptions::default()));
         self.entry = Some((text.to_owned(), style.clone(), Arc::clone(&layout)));
+        self.elided = None;
+        layout
+    }
+
+    /// The layout of `text` in `style`, its end replaced by an ellipsis if it is wider
+    /// than `max_width`.
+    pub fn get_elided(
+        &mut self,
+        fonts: &mut FontSystem,
+        text: &str,
+        style: &TextStyle,
+        max_width: f32,
+    ) -> Arc<TextLayout> {
+        let full = self.get(fonts, text, style);
+        if full.size().width <= max_width {
+            return full;
+        }
+        if let Some((width, layout)) = &self.elided
+            && *width == max_width
+        {
+            return Arc::clone(layout);
+        }
+        let layout = Arc::new(fonts.layout_elided(text, style, max_width));
+        self.elided = Some((max_width, Arc::clone(&layout)));
         layout
     }
 
@@ -111,7 +148,7 @@ pub(crate) fn interaction(cx: &PaintCx<'_>, disabled: bool, selected: bool) -> I
     Interaction {
         hovered: !disabled && cx.is_hovered(),
         pressed: !disabled && cx.is_pressed(),
-        focused: !disabled && cx.has_focus(),
+        focused: !disabled && cx.shows_focus(),
         disabled,
         selected,
     }

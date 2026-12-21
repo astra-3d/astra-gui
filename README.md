@@ -6,7 +6,7 @@ The goal it is measured against: rebuild the interface of the Qt application [He
 
 ![The studio: a contour map, the graph that makes it, and an inspector of Astra widgets](docs/images/studio-dark.png)
 
-**Status: M4 under way.** A GPU-rendered window with shapes, shadows, clips and text, and the UI core under it: reactive signals, a Qt-style layout solver, a retained widget tree that relayouts and repaints only what changed, and input routing with hover, pointer capture, focus and overlay layers. A typed theme with dark and light presets and the first standard widgets (label, button, check box, slider row, sections) are in; the showcase's property panel is built from them. See [PROJECT.md](PROJECT.md) for the goals and the roadmap.
+**Status: M4 and M5 under way.** A GPU-rendered window with shapes, shadows, clips and text, and the UI core under it: reactive signals, a Qt-style layout solver, a retained widget tree that relayouts and repaints only what changed, and input routing with hover, pointer capture, focus and overlay layers. A typed theme with dark and light presets and the standard widgets are in, along with the first parts of an application's frame: a custom title bar, a sidebar, sliding panels and icons. See [PROJECT.md](PROJECT.md) for the goals and the roadmap.
 
 ## Layout
 

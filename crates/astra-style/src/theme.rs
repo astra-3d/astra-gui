@@ -89,6 +89,14 @@ pub struct Metrics {
     pub toggle_width: f32,
     /// Height of a toggle switch's track.
     pub toggle_height: f32,
+    /// Height of a title bar the application draws, where the platform does not decide.
+    pub title_bar_height: f32,
+    /// Height of a row in a sidebar.
+    pub nav_item_height: f32,
+    /// Side of a button showing only an icon.
+    pub icon_button_size: f32,
+    /// Side of the square an icon is drawn in.
+    pub icon_size: f32,
 }
 
 impl Default for Metrics {
@@ -113,6 +121,10 @@ impl Default for Metrics {
             check_size: 18.0,
             toggle_width: 34.0,
             toggle_height: 20.0,
+            title_bar_height: 48.0,
+            nav_item_height: 32.0,
+            icon_button_size: 30.0,
+            icon_size: 16.0,
         }
     }
 }
@@ -150,6 +162,12 @@ impl Metrics {
             // twice as wide as it is tall, as tall as the check box.
             toggle_width: 28.0,
             toggle_height: 14.0,
+            // The reference's title bar holds its menu row. The others are inferred from
+            // its field height.
+            title_bar_height: 30.0,
+            nav_item_height: 25.0,
+            icon_button_size: 25.0,
+            icon_size: 14.0,
         }
     }
 }

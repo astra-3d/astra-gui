@@ -4,12 +4,17 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use astra_core::{Insets, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size};
+use astra_core::{
+    Insets, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size, WindowAction, WindowChrome,
+};
 use astra_reactive::signal;
 use astra_style::Theme;
 use astra_text::FontSystem;
 use astra_ui::{Element, InputEvent, Role, Ui, WidgetId};
-use astra_widgets::{Button, CheckBox, Flex, Label, Section, Slider};
+use astra_widgets::{
+    Button, CheckBox, Drawer, Flex, Icon, IconButton, Label, NavItem, Section, Side, Slider,
+    TitleBar,
+};
 
 fn fonts() -> FontSystem {
     let mut fonts = FontSystem::without_system_fonts();
@@ -901,4 +906,193 @@ fn section_titles_sit_inside_the_card_in_astras_look() {
     let metrics = Theme::dark().metrics;
     assert_eq!(button.min.y, metrics.section_title_height);
     assert_eq!(button.min.x, metrics.card_padding.left);
+}
+
+// ---- Application frame ---------------------------------------------------------------
+
+/// A 600 px wide window with a title bar holding one icon button that counts its clicks.
+fn title_bar_ui(chrome: WindowChrome) -> (Ui, Rc<Cell<u32>>) {
+    let clicks = Rc::new(Cell::new(0));
+    let counter = Rc::clone(&clicks);
+    let button = IconButton::new(Icon::PLUS, "Add", move || counter.set(counter.get() + 1));
+    let root = Flex::column().with([TitleBar::new().with([button.into()])]);
+    let mut ui = Ui::with_theme(fonts(), Theme::dark(), root);
+    ui.set_window_chrome(chrome);
+    ui.set_size(Size::new(600.0, 300.0));
+    ui.frame(Duration::ZERO);
+    (ui, clicks)
+}
+
+fn named(ui: &Ui, label: &str) -> Rect {
+    let node = ui
+        .semantics()
+        .into_iter()
+        .find(|n| n.label.as_deref() == Some(label));
+    node.unwrap_or_else(|| panic!("no {label}")).rect
+}
+
+#[test]
+fn title_bar_drags_and_maximizes_the_window_but_its_controls_do_not() {
+    let (mut ui, clicks) = title_bar_ui(WindowChrome::default());
+    let empty = Point::new(300.0, 20.0);
+    press(&mut ui, empty);
+    assert_eq!(ui.take_window_actions(), [WindowAction::StartDrag]);
+    // The system takes over the drag and may never report the release.
+    assert_eq!(ui.pointer_capture(), None);
+    press(&mut ui, empty);
+    assert_eq!(ui.take_window_actions(), [WindowAction::ToggleMaximize]);
+
+    let button = named(&ui, "Add").center();
+    press(&mut ui, button);
+    release(&mut ui, button);
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(ui.take_window_actions(), []);
+}
+
+#[test]
+fn title_bar_makes_room_for_native_window_buttons() {
+    let (mut ui, _) = title_bar_ui(WindowChrome {
+        native_buttons_width: 98.0,
+        native_height: 52.0,
+        ..WindowChrome::default()
+    });
+    assert_eq!(named(&ui, "Title bar").height(), 52.0);
+    assert_eq!(named(&ui, "Add").min.x, 98.0);
+    assert!(named(&ui, "Close").is_empty());
+    // In full screen the system's buttons are gone and the controls move over.
+    ui.set_window_chrome(WindowChrome {
+        fullscreen: true,
+        ..WindowChrome::default()
+    });
+    assert!(ui.needs_frame());
+    ui.frame(Duration::ZERO);
+    assert!(named(&ui, "Add").min.x < 20.0);
+}
+
+#[test]
+fn title_bar_draws_window_buttons_where_the_system_has_none() {
+    let (mut ui, _) = title_bar_ui(WindowChrome {
+        draws_buttons: true,
+        ..WindowChrome::default()
+    });
+    assert_eq!(named(&ui, "Close").max.x, 600.0);
+    for (label, action) in [
+        ("Minimize", WindowAction::Minimize),
+        ("Maximize", WindowAction::ToggleMaximize),
+        ("Close", WindowAction::Close),
+    ] {
+        let at = named(&ui, label).center();
+        press(&mut ui, at);
+        assert_eq!(
+            ui.take_window_actions(),
+            [],
+            "{label} waits for the release"
+        );
+        release(&mut ui, at);
+        assert_eq!(ui.take_window_actions(), [action]);
+    }
+    // Letting go elsewhere cancels.
+    let close = named(&ui, "Close").center();
+    press(&mut ui, close);
+    release(&mut ui, Point::new(300.0, 200.0));
+    assert_eq!(ui.take_window_actions(), []);
+}
+
+#[test]
+fn nav_item_selects_and_cuts_a_long_name_before_its_note() {
+    let chosen = signal(0);
+    let long = "A name that is far too long for the row it is in";
+    let row = |i: usize, name: &str| -> Element {
+        NavItem::new(name, move || chosen.set(i))
+            .note("14 km")
+            .selected(astra_reactive::memo(move || chosen.get() == i))
+            .into()
+    };
+    let root = Flex::column().with([row(0, "Short"), row(1, long)]);
+    let mut ui = Ui::with_theme(fonts(), Theme::dark(), root);
+    ui.set_size(Size::new(200.0, 100.0));
+    ui.frame(Duration::ZERO);
+    let second = child(&ui, 1);
+    let at = ui.rect(second).expect("laid out").center();
+    press(&mut ui, at);
+    release(&mut ui, at);
+    assert_eq!(chosen.get_untracked(), 1);
+    assert_eq!(ui.semantics()[2].value.as_deref(), Some("selected"));
+    // The full name stays for assistive technology; the drawing is cut.
+    assert_eq!(ui.semantics()[2].label.as_deref(), Some(long));
+    let (list, _) = ui.frame(Duration::from_secs(1));
+    let texts: Vec<(f32, f32)> = list
+        .commands()
+        .iter()
+        .filter_map(|c| match c {
+            astra_render::Command::Text { origin, layout, .. } => {
+                Some((origin.x, origin.x + layout.size().width))
+            }
+            _ => None,
+        })
+        .collect();
+    let (note, name) = (texts[2], texts[3]);
+    assert!(name.1 < note.0, "name {name:?} runs into note {note:?}");
+    assert!(name.1 > note.0 - 30.0, "cut too early: {name:?}, {note:?}");
+}
+
+#[test]
+fn drawer_slides_shut_and_gives_up_its_room_and_input() {
+    let open = signal(true);
+    let clicks = Rc::new(Cell::new(0));
+    let counter = Rc::clone(&clicks);
+    let content = Button::new("Inside", move || counter.set(counter.get() + 1));
+    let root = Flex::row().with([
+        Drawer::new(Side::Left, 120.0, open).with(content),
+        Button::new("Beside", || {}).into(),
+    ]);
+    let mut ui = Ui::with_theme(fonts(), Theme::dark(), root);
+    ui.set_size(Size::new(400.0, 40.0));
+    ui.frame(Duration::ZERO);
+    assert_eq!(named(&ui, "Beside").min.x, 120.0);
+    assert!(!ui.is_animating(), "it opens the window in place");
+
+    open.set(false);
+    ui.frame(Duration::ZERO);
+    ui.frame(Duration::from_millis(60));
+    let halfway = named(&ui, "Beside").min.x;
+    assert!(halfway > 0.0 && halfway < 120.0, "{halfway}");
+    // The content slides; it is not squeezed.
+    assert_eq!(named(&ui, "Inside").width(), 120.0);
+    assert!(ui.is_animating());
+
+    ui.frame(Duration::from_secs(1));
+    ui.frame(Duration::from_secs(1));
+    assert_eq!(named(&ui, "Beside").min.x, 0.0);
+    assert!(!ui.needs_frame(), "settled drawers draw nothing");
+    let at = Point::new(2.0, 20.0);
+    press(&mut ui, at);
+    release(&mut ui, at);
+    assert_eq!(clicks.get(), 0);
+}
+
+#[test]
+fn focus_shows_for_the_keyboard_and_not_for_clicks() {
+    let root = Flex::column().with([Button::new("One", || {}).into()]);
+    let mut ui = Ui::with_theme(fonts(), Theme::dark(), root);
+    ui.set_size(Size::new(200.0, 60.0));
+    ui.frame(Duration::ZERO);
+    let accent = Theme::dark().anchors.accent;
+    let outlined = |ui: &mut Ui| {
+        let (list, _) = ui.frame(Duration::from_secs(1));
+        list.commands().iter().any(|c| {
+            matches!(c, astra_render::Command::RoundedRect { border: Some(b), .. }
+                if b.color == accent)
+        })
+    };
+    let at = Point::new(50.0, 15.0);
+    press(&mut ui, at);
+    release(&mut ui, at);
+    assert!(ui.focus().is_some());
+    assert!(!outlined(&mut ui));
+    key(&mut ui, NamedKey::Tab);
+    assert!(outlined(&mut ui));
+    press(&mut ui, at);
+    release(&mut ui, at);
+    assert!(!outlined(&mut ui));
 }

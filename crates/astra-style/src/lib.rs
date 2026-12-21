@@ -23,11 +23,13 @@
 //! Widget behaviour or painting. A style struct says what a widget looks like, not how
 //! it is drawn. Widgets must not hard-code a colour or a metric; they read them from here.
 
+mod chrome;
 mod palette;
 mod scale;
 mod theme;
 mod widgets;
 
+pub use chrome::{IconButtonStyle, NavItemStyle, TitleBarStyle, WindowButtonStyle};
 pub use palette::{Palette, name_color};
 pub use scale::{Sanitized, UiScale};
 pub use theme::{Anchors, Look, Metrics, Motion, Theme, ThemeKind, Typography};

@@ -7,23 +7,87 @@
 
 use std::sync::Arc;
 
-use astra::layout::{Align, Extent, SizeHint};
-use astra::reactive::{Signal, signal};
+use astra::layout::{Extent, SizeHint};
+use astra::reactive::{Signal, memo, signal};
 use astra::render::{Border, BoxShadow, DisplayList};
 use astra::style::{Palette, TextRole, Theme, ThemeKind};
 use astra::text::{FontSystem, LayoutOptions, TextLayout};
 use astra::ui::{ArrangeCx, Element, Widget};
 use astra::widgets::{
-    Button, ComboBox, Flex, Label, Painter, Panel, PanelKind, ScrollArea, Section, Slider,
-    TextField, Toggle, Tooltip,
+    Button, ComboBox, Drawer, Flex, Icon, IconButton, Label, NavItem, Painter, Panel, PanelKind,
+    ScrollArea, Section, Side, Slider, TextField, TitleBar, Toggle, Tooltip,
 };
 use astra::{Color, Insets, Point, Rect, Size, Vec2};
 
 use crate::terrain::{Grid, SUMMIT, Shape};
 
 const MARGIN: f32 = 14.0;
-const TOP_BAR: f32 = 56.0;
-const INSPECTOR: f32 = 340.0;
+const SIDEBAR: f32 = 248.0;
+/// The graph with the margin above it, and the inspector with the margins at its sides.
+const GRAPH: f32 = 290.0;
+const INSPECTOR: f32 = 348.0;
+
+/// The settings of one map.
+#[derive(Clone, Copy)]
+struct Settings {
+    extent: f64,
+    relief: f64,
+    ridges: f64,
+    roughness: f64,
+    seed: f64,
+    interval: f64,
+    water: f64,
+}
+
+const fn settings(
+    extent: f64,
+    [relief, ridges, roughness]: [f64; 3],
+    seed: f64,
+    interval: f64,
+    water: f64,
+) -> Settings {
+    Settings {
+        extent,
+        relief,
+        ridges,
+        roughness,
+        seed,
+        interval,
+        water,
+    }
+}
+
+/// The maps in the sidebar.
+const LIBRARY: [(&str, Settings); 7] = [
+    (
+        "Alpine basin",
+        settings(14.0, [0.86, 0.42, 0.34], 18.0, 50.0, 780.0),
+    ),
+    (
+        "Fjord coast",
+        settings(24.0, [1.0, 0.62, 0.22], 41.0, 70.0, 1160.0),
+    ),
+    (
+        "Lake district",
+        settings(20.0, [0.58, 0.12, 0.20], 7.0, 40.0, 1060.0),
+    ),
+    (
+        "Island chain, northern approach",
+        settings(28.0, [0.90, 0.20, 0.30], 63.0, 60.0, 1340.0),
+    ),
+    (
+        "High plateau",
+        settings(9.0, [0.44, 0.30, 0.55], 29.0, 30.0, 0.0),
+    ),
+    (
+        "Ridge and valley",
+        settings(18.0, [0.95, 1.0, 0.12], 85.0, 70.0, 700.0),
+    ),
+    (
+        "Rolling lowlands",
+        settings(6.0, [0.30, 0.0, 0.08], 52.0, 20.0, 1000.0),
+    ),
+];
 
 /// The document: everything the inspector edits.
 #[derive(Clone, Copy)]
@@ -42,38 +106,46 @@ struct Document {
 }
 
 impl Document {
-    fn new() -> Self {
+    fn new((name, s): (&str, Settings)) -> Self {
         Self {
-            name: signal("Alpine basin".to_owned()),
-            extent: signal(14.0),
-            relief: signal(0.86),
-            ridges: signal(0.42),
-            roughness: signal(0.34),
-            seed: signal(18.0),
-            interval: signal(50.0),
-            water: signal(780.0),
+            name: signal(name.to_owned()),
+            extent: signal(s.extent),
+            relief: signal(s.relief),
+            ridges: signal(s.ridges),
+            roughness: signal(s.roughness),
+            seed: signal(s.seed),
+            interval: signal(s.interval),
+            water: signal(s.water),
             colors: signal(0),
             index_lines: signal(true),
             show_water: signal(true),
         }
     }
 
-    fn reset(self) {
-        let d = Self::new();
-        for (to, from) in [
-            (self.extent, d.extent),
-            (self.relief, d.relief),
-            (self.ridges, d.ridges),
-            (self.roughness, d.roughness),
-            (self.seed, d.seed),
-            (self.interval, d.interval),
-            (self.water, d.water),
-        ] {
-            to.set_if_changed(from.get_untracked());
+    fn settings(self) -> Settings {
+        Settings {
+            extent: self.extent.get_untracked(),
+            relief: self.relief.get_untracked(),
+            ridges: self.ridges.get_untracked(),
+            roughness: self.roughness.get_untracked(),
+            seed: self.seed.get_untracked(),
+            interval: self.interval.get_untracked(),
+            water: self.water.get_untracked(),
         }
-        self.colors.set_if_changed(0);
-        self.index_lines.set_if_changed(true);
-        self.show_water.set_if_changed(true);
+    }
+
+    fn load(self, s: Settings) {
+        for (to, value) in [
+            (self.extent, s.extent),
+            (self.relief, s.relief),
+            (self.ridges, s.ridges),
+            (self.roughness, s.roughness),
+            (self.seed, s.seed),
+            (self.interval, s.interval),
+            (self.water, s.water),
+        ] {
+            to.set_if_changed(value);
+        }
     }
 
     fn shape(self) -> Shape {
@@ -87,37 +159,93 @@ impl Document {
     }
 }
 
+/// Every map, and which one the document shows. The others keep what was last done to
+/// them.
+#[derive(Clone, Copy)]
+struct Library {
+    maps: Signal<Vec<(String, Settings)>>,
+    open: Signal<usize>,
+}
+
+impl Library {
+    fn new() -> Self {
+        Self {
+            maps: signal(
+                LIBRARY
+                    .iter()
+                    .map(|&(name, s)| (name.to_owned(), s))
+                    .collect(),
+            ),
+            open: signal(0),
+        }
+    }
+
+    fn show(self, d: Document, index: usize) {
+        let from = self.open.get_untracked();
+        if from == index {
+            return;
+        }
+        let kept = (d.name.get_untracked(), d.settings());
+        self.maps.update(|maps| maps[from] = kept);
+        let (name, settings) = self.maps.with(|maps| maps[index].clone());
+        self.open.set(index);
+        d.name.set(name);
+        d.load(settings);
+    }
+}
+
+/// Which panels are open.
+#[derive(Clone, Copy)]
+struct Panels {
+    sidebar: Signal<bool>,
+    graph: Signal<bool>,
+    inspector: Signal<bool>,
+}
+
 /// The studio window. `fonts` lays out the graph's text in the theme's font.
 pub fn root(fonts: &mut FontSystem, theme: &Theme) -> Element {
-    let document = Document::new();
+    let document = Document::new(LIBRARY[0]);
+    let library = Library::new();
+    let panels = Panels {
+        sidebar: signal(true),
+        graph: signal(true),
+        inspector: signal(true),
+    };
     let ink = Ink::new(theme);
     Element::new(Panel::new(PanelKind::Base)).child(Element::new(Workspace).children([
-        top_bar(document),
+        title_bar(document, library, panels),
+        Drawer::new(Side::Left, SIDEBAR, panels.sidebar).with(sidebar(document, library)),
         map(document, ink),
-        graph(document, ink, fonts, theme),
-        inspector(document),
+        Drawer::new(Side::Bottom, GRAPH, panels.graph).with(graph(document, ink, fonts, theme)),
+        Drawer::new(Side::Right, INSPECTOR, panels.inspector).with(inspector(document)),
     ]))
 }
 
-/// Places the top bar, the map over the graph, and the inspector at the right.
+/// Places the title bar across the top and, below it, the sidebar, the map over the
+/// graph, and the inspector.
 struct Workspace;
 
 impl Widget for Workspace {
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let r = cx.rect();
-        let split = r.max.x - INSPECTOR - MARGIN;
-        let (top, bottom) = (r.min.y + TOP_BAR, r.max.y - MARGIN);
-        let left = r.min.x + MARGIN;
-        let graph_height = ((bottom - top) * 0.36).clamp(210.0, 290.0);
-        let middle = bottom - graph_height;
+        let hints = cx.child_hints();
+        let top = r.min.y + hints[0].height.preferred;
+        let bottom = r.max.y - MARGIN;
+        let sidebar = r.min.x + hints[1].width.preferred;
+        let inspector = r.max.x - hints[4].width.preferred;
+        let graph = bottom - hints[3].height.preferred;
+        // A shut panel leaves the margin the window's edge needs.
+        let left = sidebar.max(r.min.x + MARGIN);
+        let right = inspector.min(r.max.x - MARGIN);
         cx.place_child(0, Rect::new(r.min.x, r.min.y, r.max.x, top));
-        cx.place_child(1, Rect::new(left, top, split - MARGIN, middle - MARGIN));
-        cx.place_child(2, Rect::new(left, middle, split - MARGIN, bottom));
-        cx.place_child(3, Rect::new(split, top, r.max.x - MARGIN, bottom));
+        cx.place_child(1, Rect::new(r.min.x, top, sidebar, r.max.y));
+        cx.place_child(2, Rect::new(left, top, right, graph));
+        cx.place_child(3, Rect::new(left, graph, right, bottom));
+        cx.place_child(4, Rect::new(inspector, top, r.max.x, r.max.y));
     }
 }
 
-fn top_bar(d: Document) -> Element {
+fn title_bar(d: Document, library: Library, panels: Panels) -> Element {
     let spacer = Painter::new(
         SizeHint::new(
             Extent::expanding(0.0, 0.0).with_stretch(1.0),
@@ -125,23 +253,75 @@ fn top_bar(d: Document) -> Element {
         ),
         |_, _| {},
     );
-    Flex::row()
-        .spacing(10.0)
-        .padding(Insets::symmetric(MARGIN + 4.0, 0.0))
-        .cross_align(Align::Center)
-        .with([
-            Label::new(d.name).role(TextRole::Title).into(),
-            spacer.into(),
-            Tooltip::new("Go back to the terrain the studio opened with")
-                .with(Button::new("Reset", move || d.reset())),
-            Tooltip::new("Try another seed with the same settings").with(
-                Button::new("New terrain", move || {
-                    // Steps through all hundred seeds before one repeats.
-                    d.seed.update(|s| *s = (*s + 37.0) % 100.0);
-                })
-                .primary(),
-            ),
-        ])
+    let panel = |icon, name, open: Signal<bool>| {
+        Tooltip::new(name)
+            .with(IconButton::new(icon, name, move || open.update(|o| *o = !*o)).selected(open))
+    };
+    TitleBar::new().with([
+        panel(Icon::PANEL_LEFT, "Sidebar", panels.sidebar),
+        Label::new(d.name).role(TextRole::Title).into(),
+        spacer.into(),
+        Tooltip::new("Undo every change to this map").with(Button::new("Reset", move || {
+            d.load(LIBRARY[library.open.get_untracked()].1);
+            d.colors.set_if_changed(0);
+            d.index_lines.set_if_changed(true);
+            d.show_water.set_if_changed(true);
+        })),
+        Tooltip::new("Try another seed with the same settings").with(
+            Button::new("New terrain", move || {
+                // Steps through all hundred seeds before one repeats.
+                d.seed.update(|s| *s = (*s + 37.0) % 100.0);
+            })
+            .primary(),
+        ),
+        panel(Icon::PANEL_BOTTOM, "Graph", panels.graph),
+        panel(Icon::PANEL_RIGHT, "Inspector", panels.inspector),
+    ])
+}
+
+fn sidebar(d: Document, library: Library) -> Element {
+    let maps = (0..LIBRARY.len()).map(|i| {
+        // The open map's entry follows the document as it is edited.
+        let name = memo(move || {
+            if library.open.get() == i {
+                d.name.get()
+            } else {
+                library.maps.with(|maps| maps[i].0.clone())
+            }
+        });
+        let extent = memo(move || {
+            let km = if library.open.get() == i {
+                d.extent.get()
+            } else {
+                library.maps.with(|maps| maps[i].1.extent)
+            };
+            format!("{km:.0} km")
+        });
+        NavItem::new(name, move || library.show(d, i))
+            .icon(Icon::PEAKS)
+            .note(extent)
+            .selected(memo(move || library.open.get() == i))
+            .into()
+    });
+    let heading = Flex::row()
+        .padding(Insets {
+            top: 6.0,
+            right: 10.0,
+            bottom: 8.0,
+            left: 10.0,
+        })
+        .with([Label::new("Maps").role(TextRole::Muted).into()]);
+    ScrollArea::new().with(
+        Flex::column()
+            .spacing(2.0)
+            .padding(Insets {
+                top: 2.0,
+                right: 10.0,
+                bottom: MARGIN,
+                left: 10.0,
+            })
+            .with(std::iter::once(heading).chain(maps)),
+    )
 }
 
 fn inspector(d: Document) -> Element {
@@ -187,6 +367,12 @@ fn inspector(d: Document) -> Element {
     ScrollArea::new().with(
         Flex::column()
             .spacing(12.0)
+            .padding(Insets {
+                top: 0.0,
+                right: MARGIN,
+                bottom: MARGIN,
+                left: MARGIN,
+            })
             .with([terrain, contours, water, map]),
     )
 }
@@ -373,6 +559,8 @@ fn graph(d: Document, ink: Ink, fonts: &mut FontSystem, theme: &Theme) -> Elemen
         node("Contour map", (1.0, 0.42), 0xEBB04B, 1, |s| s),
     ];
     Painter::new(SizeHint::default(), move |list, rect| {
+        // The margin to the map above slides with the drawer.
+        let rect = Rect::new(rect.min.x, rect.min.y + MARGIN, rect.max.x, rect.max.y);
         card(list, rect, &ink);
         list.push_rounded_clip(rect.inflate(-1.0, -1.0), 11.0);
         dots(list, rect, &ink);

@@ -194,3 +194,36 @@ fn keys_separate_sizes_and_steps() {
         SUBPIXEL_STEPS - 1
     );
 }
+
+#[test]
+fn elided_text_fits_and_keeps_as_much_as_it_can() {
+    let mut fonts = fonts();
+    let style = noto(13.0);
+    let text = "Island chain, northern approach";
+    let full = fonts.layout(text, &style, LayoutOptions::default());
+    let glyphs = full.glyph_count();
+    let same = fonts.layout_elided(text, &style, full.size().width);
+    assert_eq!(same.glyph_count(), glyphs, "text that fits is left alone");
+
+    let mut last = 0;
+    for width in [20.0, 60.0, 100.0, 140.0, 180.0] {
+        let cut = fonts.layout_elided(text, &style, width);
+        assert!(cut.size().width <= width, "{width}: {:?}", cut.size());
+        assert!(cut.size().width > width - 16.0, "{width}: {:?}", cut.size());
+        assert!(cut.glyph_count() > last && cut.glyph_count() < glyphs);
+        last = cut.glyph_count();
+    }
+    // Too narrow for anything: the ellipsis alone.
+    assert_eq!(fonts.layout_elided(text, &style, 2.0).glyph_count(), 1);
+}
+
+#[test]
+fn elision_never_cuts_inside_a_character() {
+    let mut fonts = fonts();
+    // Letters of several bytes, and an accent written as a separate character.
+    let text = "\u{11f}\u{15f}\u{131}e\u{301}e\u{301}e\u{301}\u{11f}\u{15f}\u{131}";
+    for width in 0..80 {
+        let cut = fonts.layout_elided(text, &noto(13.0), width as f32);
+        assert!(cut.glyph_count() >= 1);
+    }
+}

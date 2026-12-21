@@ -92,6 +92,23 @@ impl TextLayout {
         })
     }
 
+    /// Each character as people see it, as its byte range in the text and its advance, in
+    /// the order of the text.
+    pub(crate) fn clusters(&self) -> Vec<(std::ops::Range<usize>, f32)> {
+        let mut clusters: Vec<_> = self
+            .inner
+            .lines()
+            .flat_map(|line| line.runs().collect::<Vec<_>>())
+            .flat_map(|run| {
+                run.clusters()
+                    .map(|c| (c.text_range(), c.advance()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        clusters.sort_by_key(|(range, _)| range.start);
+        clusters
+    }
+
     /// The number of glyphs in the layout.
     #[must_use]
     pub fn glyph_count(&self) -> usize {

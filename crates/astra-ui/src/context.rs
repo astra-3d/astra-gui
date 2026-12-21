@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use astra_core::{CursorIcon, Modifiers, Rect};
+use astra_core::{CursorIcon, Modifiers, Rect, WindowAction, WindowChrome};
 use astra_layout::SizeHint;
 use astra_render::DisplayList;
 use astra_style::Styles;
@@ -19,6 +19,25 @@ pub struct MeasureCx<'a> {
 }
 
 impl MeasureCx<'_> {
+    /// The state of the window's frame. The widget is updated when it changes.
+    #[must_use]
+    pub fn window_chrome(&self) -> WindowChrome {
+        self.ui.chrome.get()
+    }
+
+    /// Time since the UI was created, as of the current frame. For animating a size.
+    #[must_use]
+    pub fn elapsed(&self) -> Duration {
+        self.ui.elapsed
+    }
+
+    /// Measures the widget again in the next frame, to animate its size.
+    pub fn animate(&mut self) {
+        if !self.ui.relayout_next.contains(&self.id) {
+            self.ui.relayout_next.push(self.id);
+        }
+    }
+
     /// The widget being measured.
     #[must_use]
     pub fn id(&self) -> WidgetId {
@@ -53,6 +72,12 @@ pub struct ArrangeCx<'a> {
 }
 
 impl ArrangeCx<'_> {
+    /// The state of the window's frame. The widget is updated when it changes.
+    #[must_use]
+    pub fn window_chrome(&self) -> WindowChrome {
+        self.ui.chrome.get()
+    }
+
     /// The widget being arranged.
     #[must_use]
     pub fn id(&self) -> WidgetId {
@@ -106,6 +131,12 @@ pub struct PaintCx<'a> {
 }
 
 impl PaintCx<'_> {
+    /// The state of the window's frame. The widget is updated when it changes.
+    #[must_use]
+    pub fn window_chrome(&self) -> WindowChrome {
+        self.ui.chrome.get()
+    }
+
     /// The widget being painted.
     #[must_use]
     pub fn id(&self) -> WidgetId {
@@ -153,6 +184,14 @@ impl PaintCx<'_> {
         self.ui.capture == Some(self.id)
     }
 
+    /// Whether the widget has keyboard focus and should point it out: only once the user
+    /// has turned to the keyboard, not after a click. Widgets that take text show their
+    /// focus always and use [`has_focus`](Self::has_focus).
+    #[must_use]
+    pub fn shows_focus(&self) -> bool {
+        self.has_focus() && self.ui.keyboard_led
+    }
+
     /// Whether the widget has keyboard focus. The widget is repainted when this changes.
     #[must_use]
     pub fn has_focus(&self) -> bool {
@@ -179,6 +218,22 @@ pub struct EventCx<'a> {
 }
 
 impl EventCx<'_> {
+    /// The state of the window's frame. The widget is updated when it changes.
+    #[must_use]
+    pub fn window_chrome(&self) -> WindowChrome {
+        self.ui.chrome.get()
+    }
+
+    /// Asks something of the window: to move with the pointer, to minimise, to close.
+    /// Takes effect once the current event is handled.
+    ///
+    /// After [`WindowAction::StartDrag`] and [`WindowAction::StartResize`] the operating
+    /// system holds the pointer and may not report the button's release, so do not stop
+    /// the press that starts them.
+    pub fn window_action(&mut self, action: WindowAction) {
+        self.ui.window_actions.push(action);
+    }
+
     /// The widget handling the event.
     #[must_use]
     pub fn id(&self) -> WidgetId {

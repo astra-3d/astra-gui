@@ -156,6 +156,10 @@ pub enum CursorIcon {
     ResizeHorizontal,
     /// Resizing up and down, as over a horizontal splitter.
     ResizeVertical,
+    /// Resizing by the top left or bottom right corner.
+    ResizeNwSe,
+    /// Resizing by the top right or bottom left corner.
+    ResizeNeSw,
     /// The action is not allowed here.
     NotAllowed,
     /// Busy, but still interactive.

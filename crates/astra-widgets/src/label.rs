@@ -6,7 +6,7 @@ use astra_ui::{MeasureCx, PaintCx, Role, Widget};
 
 use crate::common::{Prop, TextCache, text_origin};
 
-/// One line of text in a theme role.
+/// One line of text in a theme role. Text that does not fit ends in an ellipsis.
 #[derive(Debug)]
 pub struct Label {
     text: Prop<String>,
@@ -59,8 +59,10 @@ impl Widget for Label {
         };
         let style = LabelStyle::resolve(&cx.styles(), self.role, state);
         let text = self.text.get();
-        let layout = self.cache.get(cx.fonts(), &text, &style.text);
         let rect = cx.rect();
+        let layout = self
+            .cache
+            .get_elided(cx.fonts(), &text, &style.text, rect.width());
         let origin = text_origin(rect, &layout, rect.min.x);
         cx.list().push_clip(rect);
         cx.list().text(origin, &layout, style.color);

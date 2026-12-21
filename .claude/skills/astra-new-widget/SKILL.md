@@ -27,7 +27,7 @@ The widget trait and its supporting types are defined in `astra-ui` during miles
 
 **Pointer.** Hover, press, release inside, release outside (which cancels), drag with pointer capture where relevant, scroll, and the right cursor.
 
-**Keyboard.** Reachable by focus traversal if interactive, with a visible focus indicator. Activation and adjustment keys follow platform convention. Escape cancels an in-progress interaction.
+**Keyboard.** Reachable by focus traversal if interactive, with a visible focus indicator. Take it from `PaintCx::shows_focus`, which is true only once the user has turned to the keyboard; widgets that take text use `has_focus`. Activation and adjustment keys follow platform convention. Escape cancels an in-progress interaction.
 
 **Disabled.** A disabled widget ignores input, leaves the focus order, and looks disabled.
 

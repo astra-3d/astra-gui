@@ -162,7 +162,46 @@ impl FontSystem {
         layout.break_all_lines(options.max_width);
         TextLayout::new(layout, options)
     }
+
+    /// Lays out `text` on one line of at most `max_width`, cutting its end and adding an
+    /// ellipsis if it does not fit.
+    ///
+    /// The cut falls between characters as people see them, never inside one. If not even
+    /// the ellipsis fits, the result is the ellipsis alone.
+    pub fn layout_elided(&mut self, text: &str, style: &TextStyle, max_width: f32) -> TextLayout {
+        let options = LayoutOptions::default();
+        let full = self.layout(text, style, options);
+        if full.size().width <= max_width {
+            return full;
+        }
+        let ellipsis = self.layout(ELLIPSIS, style, options);
+        let mut room = max_width - ellipsis.size().width;
+        let clusters = full.clusters();
+        loop {
+            let mut used = 0.0;
+            let end = clusters
+                .iter()
+                .take_while(|(_, advance)| {
+                    used += advance;
+                    used <= room
+                })
+                .last()
+                .map_or(0, |(range, _)| range.end);
+            let kept = text[..end].trim_end();
+            if kept.is_empty() {
+                return ellipsis;
+            }
+            let cut = self.layout(&format!("{kept}{ELLIPSIS}"), style, options);
+            // Kerning before the ellipsis can add a fraction of a pixel; give it up.
+            if cut.size().width <= max_width {
+                return cut;
+            }
+            room -= (cut.size().width - max_width).max(0.5);
+        }
+    }
 }
+
+const ELLIPSIS: &str = "\u{2026}";
 
 impl Default for FontSystem {
     fn default() -> Self {
