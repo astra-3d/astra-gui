@@ -173,7 +173,7 @@ fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport,
         cursor: CursorIcon::Default,
         edge: None,
         pointer_held: false,
-        chrome_stale: true,
+        chrome: None,
         started: Instant::now(),
     };
     astra_platform::run(&mut runner)?;
@@ -386,8 +386,9 @@ struct Runner<C> {
     edge: Option<ResizeEdge>,
     /// Whether a pointer button is held over the content.
     pointer_held: bool,
-    /// Whether the window's frame may have changed since the content was told about it.
-    chrome_stale: bool,
+    /// The state of the window's frame the content was last told, in the window's own
+    /// logical pixels, and how those convert to the interface's.
+    chrome: Option<(WindowChrome, f32)>,
 }
 
 impl<C: Content> Runner<C> {
@@ -444,10 +445,14 @@ impl<C: Content> Runner<C> {
         let scale = self.options.ui_scale.effective(state.window.scale_factor());
         self.scale = scale;
         let logical = Size::new(frame.width as f32 / scale, frame.height as f32 / scale);
-        if std::mem::take(&mut self.chrome_stale) {
-            let chrome = state.window.chrome();
-            // The window measures in its own logical pixels, the interface in scaled ones.
-            let to_ui = state.window.scale_factor() as f32 / scale;
+        // The window measures in its own logical pixels, the interface in scaled ones.
+        let chrome = (
+            state.window.chrome(),
+            state.window.scale_factor() as f32 / scale,
+        );
+        if self.chrome != Some(chrome) {
+            self.chrome = Some(chrome);
+            let (chrome, to_ui) = chrome;
             self.content.set_chrome(WindowChrome {
                 native_buttons_width: chrome.native_buttons_width * to_ui,
                 native_height: chrome.native_height * to_ui,
@@ -584,6 +589,14 @@ impl<C: Content> Application for Runner<C> {
         {
             state.window.request_redraw();
         }
+        // The frame can change without an event: leaving full screen on macOS ends after
+        // the last resize. Every change wakes the loop, so looking here misses none.
+        if self.options.window.custom_title_bar
+            && let (Some((told, _)), Some(state)) = (self.chrome, &self.state)
+            && told != state.window.chrome()
+        {
+            state.window.request_redraw();
+        }
         let wake = self
             .content
             .next_wake()
@@ -595,14 +608,12 @@ impl<C: Content> Application for Runner<C> {
     fn window_event(&mut self, platform: &Platform<'_>, _window: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::Resized { width, height } => {
-                self.chrome_stale = true;
                 if let Some(state) = self.state.as_mut() {
                     state.surface.resize(&state.gpu, width, height);
                     state.window.request_redraw();
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
-                self.chrome_stale = true;
                 if let Some(state) = &self.state {
                     state.window.request_redraw();
                 }

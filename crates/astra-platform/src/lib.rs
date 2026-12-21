@@ -336,14 +336,16 @@ impl Window {
     }
 
     /// The state of the window's frame, for an interface that draws its own title bar.
-    /// Changes when the window is resized, maximised or enters full screen, each of which
-    /// sends a [`WindowEvent::Resized`].
+    ///
+    /// Compare it in [`Application::about_to_wait`] to follow it: most changes come with a
+    /// [`WindowEvent::Resized`], but the end of leaving full screen on macOS does not.
     #[must_use]
     pub fn chrome(&self) -> WindowChrome {
         let fullscreen = self.inner.fullscreen().is_some();
         let mut chrome = WindowChrome {
             fullscreen,
-            maximized: self.inner.is_maximized(),
+            // winit briefly changes a fixed-size window to answer this on macOS.
+            maximized: self.inner.is_resizable() && self.inner.is_maximized(),
             draws_buttons: self.custom_title_bar && !cfg!(target_os = "macos"),
             ..WindowChrome::default()
         };
