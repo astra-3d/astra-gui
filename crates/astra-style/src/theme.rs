@@ -48,8 +48,12 @@ pub struct Metrics {
     pub fill_radius: f32,
     /// Corner radius of cards and popups.
     pub card_radius: f32,
-    /// Height of a one-line control: a button, a field, a slider row.
+    /// Height of a one-line field or slider row.
     pub control_height: f32,
+    /// Height of a push button.
+    pub button_height: f32,
+    /// Height of a combo box.
+    pub combo_height: f32,
     /// Horizontal space between a control's edge and its text.
     pub control_padding: f32,
     /// Vertical space between consecutive rows in a panel.
@@ -78,16 +82,18 @@ impl Default for Metrics {
             control_radius: 2.0,
             fill_radius: 1.0,
             card_radius: 3.0,
+            // Measured: slider rows 25, push buttons 27, combo boxes 29.
             control_height: 25.0,
+            button_height: 27.0,
+            combo_height: 29.0,
             control_padding: 10.0,
             row_spacing: 4.0,
             // Measured: rows start 13 px in from the left edge and end 12 px before the
-            // right; the first starts 6 px below the top, the last ends 4 px above the
-            // bottom.
+            // right; the outline and a 4 px gap separate them from the top and bottom.
             card_padding: Insets {
-                top: 6.0,
+                top: 5.0,
                 right: 12.0,
-                bottom: 4.0,
+                bottom: 5.0,
                 left: 13.0,
             },
             section_title_height: 38.0,

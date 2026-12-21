@@ -241,8 +241,8 @@ From the README screenshot of 2026-04 (1918 × 1031, dark theme):
 | Right-hand property panel | 363 wide, starting at x = 1555 |
 | Section cards | 1 px `#5B5B5B` outline, from x = 1566 to about 1903 |
 | Slider rows | 25 high, `#4B4B4B`, 1 px lighter edge `#535353`, accent fill `#5E81AC` for the value (details under "Text and row details") |
-| Row pitch | 29 px for slider rows; combo rows take 32 and button rows 30, each with 1 px of extra margin above |
-| Section spacing | first rows of the four sections at y = 110, 241, 372, 475 |
+| Row pitch | Rows are 4 px apart. Slider rows are 25 high, push buttons 27 and combo boxes 29 (re-measured 2026-12-21; earlier read as 25-high rows with extra margins) |
+| Section spacing | first rows of the four sections at y = 110, 241, 372, 474; card top edges at 105, 236, 367, 469; rows start 5 px below a card's top edge and end 5 px above its bottom edge |
 | Node panel | from y = 812 to the status row at y ≈ 1005 |
 | Tool rail | `#111111`, about 42 × 131, with 32 px buttons every 38 px |
 
@@ -259,8 +259,10 @@ From the README screenshot of 2026-04 (1918 × 1031, dark theme):
 | Menu | Baseline at y = 17; text starts at x = 40, 74, 129.3, 179; mnemonic underlines are always shown, 1 px, 2 px below the baseline, as wide as the first letter's advance |
 | Rules under the menu | 1 px `#5B5B5B` at y = 26 (x 1 to 1914) and y = 29 (x 5 to 1908) |
 | Property rows | 25 high with a 1 px `#535353` border and `#4B4B4B` interior; the value fill is accent, inside the border, 1 px corner radius, no minimum width; baseline 17 px below the row top |
-| Row text | Labels start 10.5 px into the row, values end 10 px before its right edge; combo labels start at the row edge, the combo value 6.5 px into the box; button labels are centred |
-| Section titles | Baseline 12 px above the card, starting 2 px right of the card's edge |
+| Row text | Labels start 10.5 px into the row, values end 10 px before its right edge; combo labels start at the row edge, the combo value 5 px into the box; button labels are centred |
+| Section titles | Baseline 13 px above the card's top edge, starting 2 px right of the card's edge |
+| Push buttons | 27 high, `#4B4B4B` with a 1 px `#5B5B5B` outline (the border tone, not the slider rows' `#535353`) |
+| Combo boxes | 29 high, `#4B4B4B` with a 1 px `#5B5B5B` outline. A labelled combo's box starts 1 px right of the row's middle. At its right end a raised 15 px drop-down button, from 2 px below the box's top to 1 px above its bottom, ending 1 px before the box's right edge: a light `#565656` top and left edge, a `#323232` inner and `#191919` outer shadow on the bottom and right. In it an antialiased downward triangle, 8 px wide and 4 px tall, top edge on a half pixel, in `#B5B5B6` |
 | Viewer header | Horizontal gradient, from about `#3F3F3F` at the left to `#5F5F5F` at the right, under a 1 px `#2E2E2E` line |
 
 ### Progress
@@ -269,3 +271,4 @@ From the README screenshot of 2026-04 (1918 × 1031, dark theme):
 |---|---|---|---|
 | 2026-12-21 | M1 mock-up: rectangles, borders, shadows and clips only | 85.4% | Text, icons, node links and thumbnails, viewer gradient, slider value fractions |
 | 2026-12-21 | M2: text added, hinted Noto Sans; menu rules; slider rows corrected to 25 px with inset fills | 86.95% (property panel 90.9%, menu bar 98.0%) | Icons, LCD antialiasing and text gamma, viewer gradients, node links and thumbnails, rotated side-tab text |
+| 2026-12-21 | M4: property panel built from widgets; combo box with drop-down button; button and combo heights, card padding and outlines re-measured | 87.80% (property panel 92.1%; every card and row edge in it now on the reference's pixel) | As above; in the panel, only glyph antialiasing (LCD and gamma) remains |

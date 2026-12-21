@@ -178,15 +178,18 @@ impl ButtonStyle {
     #[must_use]
     pub fn resolve(styles: &Styles, state: Interaction) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let mut frame = FrameStyle::control(styles, state);
+        // Measured: push buttons are outlined in the border colour.
+        frame.border = p.anchors.border;
         Self {
-            frame: FrameStyle::control(styles, state),
+            frame,
             text: styles.theme.typography.body.clone(),
             text_color: if state.disabled {
                 p.text_disabled
             } else {
                 p.anchors.text
             },
-            height: m.control_height,
+            height: m.button_height,
             padding: m.control_padding,
         }
     }
@@ -269,6 +272,16 @@ pub struct ComboStyle {
     pub text_inset: f32,
     /// The drop-down arrow.
     pub arrow: Color,
+    /// Width and height of the arrow, a downward triangle.
+    pub arrow_size: (f32, f32),
+    /// Width of the drop-down button at the box's right end.
+    pub button_width: f32,
+    /// The drop-down button's light top and left edge.
+    pub button_light: Color,
+    /// The drop-down button's inner shadow on its bottom and right.
+    pub button_shade: Color,
+    /// The drop-down button's outer shadow on its bottom and right.
+    pub button_dark: Color,
     /// Preferred height.
     pub height: f32,
 }
@@ -283,14 +296,89 @@ impl ComboStyle {
         } else {
             p.anchors.text
         };
+        let mut frame = FrameStyle::control(styles, state);
+        // Measured: combo boxes are outlined in the border colour, not the field outline.
+        frame.border = p.anchors.border;
         Self {
-            frame: FrameStyle::control(styles, state),
+            frame,
             text: styles.theme.typography.body.clone(),
             text_color,
-            // Measured: the value starts 6.5 px into the box.
-            text_inset: 6.5,
-            arrow: text_color,
-            height: m.control_height,
+            // Measured: the value's origin is 5 px into the box.
+            text_inset: 5.0,
+            // Fitted: the arrow measures #B5B5B6, text 37% toward the field.
+            arrow: text_color.mix(p.field, 0.37),
+            // Measured: 8 px wide at a top edge on a half pixel, 4 px to the apex.
+            arrow_size: (8.0, 4.0),
+            // Measured: a raised 15 px button inside the right end, bevelled light at the
+            // top and left (#565656), dark at the bottom and right (#323232, #191919).
+            button_width: 15.0,
+            button_light: p.field.mix(Color::WHITE, 0.06),
+            button_shade: p.field.mix(p.anchors.background, 0.5),
+            button_dark: p.anchors.background,
+            height: m.combo_height,
+        }
+    }
+}
+
+/// How a popup list looks: a combo box's options, and later menus.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PopupStyle {
+    /// Interior.
+    pub background: Color,
+    /// Outline colour.
+    pub border: Color,
+    /// Outline width.
+    pub border_width: f32,
+    /// Corner radius.
+    pub radius: f32,
+    /// Shadow colour; transparent for none.
+    pub shadow: Color,
+    /// Shadow blur.
+    pub shadow_blur: f32,
+    /// Shadow offset downward.
+    pub shadow_offset: f32,
+    /// Between the outline and the first and last item.
+    pub padding: f32,
+    /// Height of one item.
+    pub item_height: f32,
+    /// From an item's left edge to its text.
+    pub item_inset: f32,
+    /// Item text font.
+    pub text: TextStyle,
+    /// Item text colour.
+    pub text_color: Color,
+    /// Background of the item under the pointer or keyboard highlight.
+    pub item_highlight: Color,
+    /// Text colour of the highlighted item.
+    pub highlight_text: Color,
+    /// Text colour of the item currently chosen.
+    pub selected_text: Color,
+    /// Gap between the control and its popup.
+    pub gap: f32,
+}
+
+impl PopupStyle {
+    /// The default popup.
+    #[must_use]
+    pub fn resolve(styles: &Styles) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        Self {
+            background: p.anchors.surface,
+            border: p.anchors.border,
+            border_width: m.border_width,
+            radius: m.card_radius,
+            shadow: Color::BLACK.with_alpha(0.35),
+            shadow_blur: 12.0,
+            shadow_offset: 4.0,
+            padding: 3.0,
+            item_height: m.control_height - 3.0,
+            item_inset: 6.5,
+            text: styles.theme.typography.body.clone(),
+            text_color: p.anchors.text,
+            item_highlight: p.anchors.accent,
+            highlight_text: p.on_accent,
+            selected_text: p.text_strong,
+            gap: 2.0,
         }
     }
 }
@@ -381,8 +469,8 @@ impl CardStyle {
             title: styles.theme.typography.title.clone(),
             title_color: p.text_strong,
             title_height: m.section_title_height,
-            // Measured: the title's baseline is 12 px above the card, 2 px in.
-            title_baseline_gap: 12.0,
+            // Measured: the title's baseline is 13 px above the card's top edge, 2 px in.
+            title_baseline_gap: 13.0,
             title_inset: 2.0,
         }
     }

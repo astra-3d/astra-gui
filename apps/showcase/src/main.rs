@@ -10,8 +10,10 @@
 //! showcase --frames N                        open a window, exit after N frames
 //! showcase --idle SECONDS                    open a window, leave it alone, then exit and
 //!                                            report how many frames were drawn
-//! showcase --screenshot out.png [--size 1918x1031] [--scale 1]
-//!                                            render offscreen to a PNG, no window
+//! showcase --screenshot out.png [--size 1918x1031] [--scale 1] [--click X,Y]...
+//!                                            render offscreen to a PNG, no window; each
+//!                                            --click first clicks at a logical point,
+//!                                            for example to capture an open popup
 //! ```
 //!
 //! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
@@ -25,8 +27,8 @@ use astra::app::{AppOptions, WindowOptions};
 use astra::render::{GpuContext, Renderer, wgpu};
 use astra::style::{Theme, UiScale};
 use astra::text::FontSystem;
-use astra::ui::Ui;
-use astra::{Color, FontFamily, Size};
+use astra::ui::{InputEvent, Ui};
+use astra::{Color, FontFamily, Point, PointerButton, Size};
 
 const BACKGROUND: Color = Color::from_hex(0x2B2B2B);
 
@@ -61,6 +63,7 @@ struct Args {
     scale: f32,
     frames: Option<u64>,
     idle: Option<f64>,
+    clicks: Vec<Point>,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -70,6 +73,7 @@ fn parse_args() -> Result<Args, String> {
         scale: 1.0,
         frames: None,
         idle: None,
+        clicks: Vec::new(),
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -109,9 +113,17 @@ fn parse_args() -> Result<Args, String> {
                 }
                 args.idle = Some(secs);
             }
+            "--click" => {
+                let v = value()?;
+                let point = v
+                    .split_once(',')
+                    .and_then(|(x, y)| Some(Point::new(x.parse().ok()?, y.parse().ok()?)))
+                    .ok_or_else(|| format!("--click expects X,Y, got {v}"))?;
+                args.clicks.push(point);
+            }
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
-                            [--screenshot PATH [--size WxH] [--scale S]]"
+                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]...]"
                     .into());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -129,7 +141,7 @@ fn main() -> ExitCode {
         }
     };
     let result = match &args.screenshot {
-        Some(path) => screenshot(path, args.size, args.scale),
+        Some(path) => screenshot(path, args.size, args.scale, &args.clicks),
         None => windowed(args.frames, args.idle),
     };
     match result {
@@ -181,13 +193,29 @@ fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
     Ok(())
 }
 
-fn screenshot(path: &PathBuf, (width, height): (u32, u32), scale: f32) -> Result<(), String> {
+fn screenshot(
+    path: &PathBuf,
+    (width, height): (u32, u32),
+    scale: f32,
+    clicks: &[Point],
+) -> Result<(), String> {
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     renderer.set_text_hinting(TEXT_HINTING);
     let root = shell::Shell::new(&mut fonts()).into_root();
     let mut ui = Ui::with_theme(fonts(), theme(), root);
     ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
+    ui.frame(std::time::Duration::ZERO);
+    for &position in clicks {
+        ui.handle_input(InputEvent::PointerMove(position));
+        for pressed in [true, false] {
+            ui.handle_input(InputEvent::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+            });
+        }
+        ui.frame(std::time::Duration::ZERO);
+    }
     let (list, _) = ui.frame(std::time::Duration::ZERO);
     let (image, stats) = renderer
         .render_to_image(&gpu, list, width, height, scale, BACKGROUND)

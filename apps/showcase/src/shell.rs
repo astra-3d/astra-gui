@@ -16,7 +16,7 @@ use astra::reactive::signal;
 use astra::render::{Border, BoxShadow, DisplayList};
 use astra::text::{FontSystem, LayoutOptions, TextLayout};
 use astra::ui::Element;
-use astra::widgets::{Button, Flex, Painter, Section, Slider};
+use astra::widgets::{Button, ComboBox, Flex, Painter, Section, Slider};
 use astra::{Color, CornerRadii, FontFamily, Insets, Point, Rect, Size, TextStyle, Vec2};
 
 /// Colours measured from the reference screenshot.
@@ -473,10 +473,10 @@ impl Shell {
             Section::new(title).with(rows)
         });
         // Cards start 11 px in from the panel's left and end 15 px before its right; the
-        // first section's title band starts 36 px below the panel's top.
+        // first section's title band starts 37 px below the panel's top.
         Flex::column()
             .padding(Insets {
-                top: 36.0,
+                top: 37.0,
                 right: 15.0,
                 bottom: 0.0,
                 left: 11.0,
@@ -501,21 +501,13 @@ fn row_element(row: &RowSpec, (label, value): RowText) -> Element {
                 .precision(3)
                 .into()
         }
-        // Button rows have 1 px of extra margin above and below.
-        Row::Button => Flex::column()
-            .padding(Insets {
-                top: 1.0,
-                right: 0.0,
-                bottom: 1.0,
-                left: 0.0,
-            })
-            .with([Button::new(row.label, || {}).into()]),
-        // Combo rows take 33 px with 1 px above the box; range rows and the gap take 30.
-        Row::Combo | Row::Range | Row::Gap => {
-            let (height, top) = match row.kind {
-                Row::Combo => (29.0, 1.0),
-                _ => (26.0, 0.0),
-            };
+        Row::Button => Button::new(row.label, || {}).into(),
+        Row::Combo => ComboBox::new(["replace", "add", "max", "min"], signal(0))
+            .label(row.label)
+            .into(),
+        // Range rows and the gap take 30.
+        Row::Range | Row::Gap => {
+            let (height, top) = (26.0, 0.0);
             let kind = row.kind;
             Painter::new(
                 SizeHint::new(Extent::expanding(0.0, 100.0), Extent::fixed(height)),

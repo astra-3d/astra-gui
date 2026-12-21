@@ -252,13 +252,13 @@ fn sections_place_rows_like_the_reference() {
         .iter()
         .map(|&r| ui.rect(r).unwrap())
         .collect();
-    // Title band 38, then the card: rows 13 in from the left, 12 from the right, the first
-    // 6 below the card's top, repeating every 29.
-    assert_eq!(rows[0], Rect::from_xywh(13.0, 44.0, 312.0, 25.0));
+    // Title band 38, then the card: rows 13 in from the left, 12 from the right, 5 below
+    // the card's top edge and 5 above its bottom edge, repeating every 29.
+    assert_eq!(rows[0], Rect::from_xywh(13.0, 43.0, 312.0, 25.0));
     assert_eq!(rows[1].min.y - rows[0].min.y, 29.0);
     assert_eq!(
         ui.rect(section).unwrap().height(),
-        38.0 + 6.0 + 3.0 * 25.0 + 2.0 * 4.0 + 4.0
+        38.0 + 5.0 + 3.0 * 25.0 + 2.0 * 4.0 + 5.0
     );
 }
 
@@ -311,9 +311,10 @@ fn widgets_report_sensible_sizes_when_squeezed() {
     for width in [0.0, 30.0, 2000.0] {
         ui.set_size(Size::new(width, 200.0));
         ui.frame(Duration::ZERO);
-        for i in 0..2 {
+        // Slider rows are 25 tall, push buttons 27, whatever the width.
+        for (i, height) in [(0, 25.0), (1, 27.0)] {
             let r = ui.rect(child(&ui, i)).unwrap();
-            assert!(r.width() >= 0.0 && r.height() == 25.0, "{width}: {r:?}");
+            assert!(r.width() >= 0.0 && r.height() == height, "{width}: {r:?}");
         }
     }
 }
@@ -361,4 +362,106 @@ fn without_motion_state_changes_are_immediate() {
     ui.handle_input(InputEvent::PointerMove(at));
     ui.frame(Duration::ZERO);
     assert!(!ui.needs_frame());
+}
+
+// ---- Combo box ----------------------------------------------------------------------
+
+fn combo_ui(selected: astra_reactive::Signal<usize>) -> Ui {
+    ui([
+        astra_widgets::ComboBox::new(["replace", "add", "max", "min"], selected)
+            .label("Mix Method")
+            .into(),
+    ])
+}
+
+#[test]
+fn combo_opens_below_and_chooses_by_click() {
+    let selected = signal(0);
+    let mut ui = combo_ui(selected);
+    let combo = child(&ui, 0);
+    let row = ui.rect(combo).unwrap();
+    // The box is the right half, from one pixel right of the middle: 10 + 280 / 2 + 1.
+    press(&mut ui, Point::new(200.0, row.center().y));
+    release(&mut ui, Point::new(200.0, row.center().y));
+    assert_eq!(ui.layers().len(), 1);
+    ui.frame(Duration::ZERO);
+    let layer = ui.layers()[0];
+    let list = ui.children(layer)[0];
+    let list_rect = ui.rect(list).unwrap();
+    assert!(list_rect.min.y > row.max.y, "below the box: {list_rect:?}");
+    assert_eq!(list_rect.min.x, 151.0);
+    assert_eq!(ui.focus(), Some(list), "the list takes focus");
+    // Item 2 ("max"): border 1 + padding 3 + 2 rows of 22.
+    let y = list_rect.min.y + 4.0 + 2.5 * 22.0;
+    press(&mut ui, Point::new(200.0, y));
+    release(&mut ui, Point::new(200.0, y));
+    assert_eq!(selected.get(), 2);
+    assert!(ui.layers().is_empty(), "choosing closes the list");
+    assert_eq!(ui.focus(), Some(combo), "focus returns to the combo box");
+    assert_eq!(ui.semantics()[1].value.as_deref(), Some("max"));
+}
+
+#[test]
+fn combo_keyboard_open_highlight_choose_and_cancel() {
+    let selected = signal(1);
+    let mut ui = combo_ui(selected);
+    let combo = child(&ui, 0);
+    ui.set_focus(Some(combo));
+    // Closed: arrows step through the options directly.
+    key(&mut ui, NamedKey::ArrowDown);
+    assert_eq!(selected.get(), 2);
+    key(&mut ui, NamedKey::ArrowUp);
+    key(&mut ui, NamedKey::ArrowUp);
+    key(&mut ui, NamedKey::ArrowUp);
+    assert_eq!(selected.get(), 0, "clamped at the first option");
+    // Open, move the highlight, cancel: nothing changes.
+    key(&mut ui, NamedKey::Space);
+    assert_eq!(ui.layers().len(), 1);
+    key(&mut ui, NamedKey::ArrowDown);
+    key(&mut ui, NamedKey::Escape);
+    assert!(ui.layers().is_empty());
+    assert_eq!(selected.get(), 0);
+    assert_eq!(ui.focus(), Some(combo));
+    // Open, move, choose.
+    key(&mut ui, NamedKey::Enter);
+    key(&mut ui, NamedKey::End);
+    key(&mut ui, NamedKey::Enter);
+    assert_eq!(selected.get(), 3);
+    assert!(ui.layers().is_empty());
+}
+
+#[test]
+fn combo_closes_on_an_outside_click_without_choosing() {
+    let selected = signal(0);
+    let mut ui = combo_ui(selected);
+    let row = ui.rect(child(&ui, 0)).unwrap();
+    press(&mut ui, Point::new(200.0, row.center().y));
+    release(&mut ui, Point::new(200.0, row.center().y));
+    ui.frame(Duration::ZERO);
+    press(&mut ui, Point::new(20.0, 180.0));
+    release(&mut ui, Point::new(20.0, 180.0));
+    assert!(ui.layers().is_empty());
+    assert_eq!(selected.get(), 0);
+}
+
+#[test]
+fn combo_list_flips_above_near_the_bottom_edge() {
+    let selected = signal(0);
+    let root = Flex::column()
+        .padding(Insets {
+            top: 160.0,
+            ..Insets::ZERO
+        })
+        .with([astra_widgets::ComboBox::new(["a", "b", "c", "d"], selected).into()]);
+    let mut ui = Ui::new(fonts(), root);
+    ui.set_size(Size::new(300.0, 200.0));
+    ui.frame(Duration::ZERO);
+    let combo = child(&ui, 0);
+    let row = ui.rect(combo).unwrap();
+    press(&mut ui, row.center());
+    release(&mut ui, row.center());
+    ui.frame(Duration::ZERO);
+    let list = ui.children(ui.layers()[0])[0];
+    let list_rect = ui.rect(list).unwrap();
+    assert!(list_rect.max.y < row.min.y, "above the box: {list_rect:?}");
 }

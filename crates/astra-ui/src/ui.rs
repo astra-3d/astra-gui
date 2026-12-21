@@ -114,6 +114,8 @@ pub struct Ui {
     pub(crate) animating: Vec<WidgetId>,
     /// Widgets that asked, while painting, to paint again next frame.
     pub(crate) repaint_next: Vec<WidgetId>,
+    /// Layers to close once the current event or frame step is over.
+    pub(crate) pending_close: Vec<WidgetId>,
     pub(crate) cursor: CursorIcon,
     pub(crate) elapsed: Duration,
     list: DisplayList,
@@ -151,6 +153,7 @@ impl Ui {
             modifiers: Modifiers::NONE,
             animating: Vec::new(),
             repaint_next: Vec::new(),
+            pending_close: Vec::new(),
             cursor: CursorIcon::Default,
             elapsed: Duration::ZERO,
             list: DisplayList::new(),
@@ -421,6 +424,7 @@ impl Ui {
     #[must_use]
     pub fn needs_frame(&self) -> bool {
         if self.list_stale
+            || !self.pending_close.is_empty()
             || !self.animating.is_empty()
             || !self.repaint_next.is_empty()
             || !self.reported.borrow().is_empty()
@@ -481,6 +485,7 @@ impl Ui {
     pub fn frame(&mut self, elapsed: Duration) -> (&DisplayList, FrameStats) {
         self.elapsed = elapsed;
         let mut stats = FrameStats::default();
+        self.close_pending_layers();
         for id in std::mem::take(&mut self.repaint_next) {
             self.mark_paint(id);
         }
@@ -921,8 +926,27 @@ impl Ui {
                 }
             }
         }
+        self.close_pending_layers();
         self.apply_focus_change();
         self.apply_reports();
+    }
+
+    fn close_pending_layers(&mut self) {
+        for id in std::mem::take(&mut self.pending_close) {
+            self.remove(id);
+        }
+    }
+
+    /// The layer whose tree contains `id`, if `id` is inside a layer.
+    pub(crate) fn layer_of(&self, id: WidgetId) -> Option<WidgetId> {
+        let mut cur = Some(id);
+        while let Some(c) = cur {
+            if self.layers.contains(&c) {
+                return Some(c);
+            }
+            cur = self.parent(c);
+        }
+        None
     }
 
     // ---- Semantics -------------------------------------------------------------------

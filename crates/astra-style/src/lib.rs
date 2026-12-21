@@ -33,5 +33,5 @@ pub use scale::{Sanitized, UiScale};
 pub use theme::{Anchors, Metrics, Motion, Theme, ThemeKind, Typography};
 pub use widgets::{
     ButtonStyle, CardStyle, CheckStyle, ComboStyle, FrameStyle, Interaction, LabelStyle,
-    PanelStyle, SliderStyle, Styles, TextRole,
+    PanelStyle, PopupStyle, SliderStyle, Styles, TextRole,
 };

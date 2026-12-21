@@ -4,7 +4,7 @@ Astra is an application GUI framework for Rust, in the class of Qt: windows, wid
 
 Astra covers the GUI side of Qt (Qt Widgets and Qt GUI). It does not duplicate what the Rust standard library and ecosystem already provide well, such as networking, file I/O, serialization and threading.
 
-**Status:** M3 done, M4 under way, on macOS. The UI core (reactive signals, Qt-style layout, a retained widget tree that relayouts and repaints only what changed, input routing, focus, layers) now carries a typed theme (dark and light presets, derived palette, widget styles) and the first standard widgets: label, button, check box, the reference's slider row, flex, panel and titled section. The showcase's property panel is built from them. Windows and Linux build; their windowed path has not been run yet.
+**Status:** M3 done, M4 under way, on macOS. The UI core (reactive signals, Qt-style layout, a retained widget tree that relayouts and repaints only what changed, input routing, focus, layers) now carries a typed theme (dark and light presets, derived palette, widget styles) and the first standard widgets: label, button, check box, combo box with a popup list, the reference's slider row, flex, panel and titled section, whose state changes ease over the theme's durations. The showcase's property panel is built from them. Windows and Linux build; their windowed path has not been run yet.
 
 ## What Astra has to be able to build, and how that is proven
 
@@ -90,7 +90,7 @@ The working rules are in the `astra-clean-room` skill. This policy is an enginee
 | **M1 Window and renderer core** | A window on all three platforms. Display list, instanced rounded rectangles, borders, layered soft shadows, clipping. Per-monitor DPI and interface scale. Headless snapshot tests and the first benchmarks. *Done on macOS; the windowed path on Windows and Linux is still to be run.* |
 | **M2 Text** | Text stack chosen by a spike. Shaping, paragraph layout, glyph atlas, crisp text at fractional scales. *Done on macOS.* |
 | **M3 UI core** | Signals, widget tree, layout, damage tracking, event routing, focus, layers, animation driver, semantic roles. Tests driven by synthetic events. *Done on macOS.* |
-| **M4 Base widgets and theme** | Theme anchors and derivation, dark and light presets, user themes. Label, button, toggle, checkbox, slider, text field, combo, scroll area, tooltip. Widget gallery in the showcase. *In progress: theme, presets, label, button, check box, slider row, flex, panel and section done.* |
+| **M4 Base widgets and theme** | Theme anchors and derivation, dark and light presets, user themes. Label, button, toggle, checkbox, slider, text field, combo, scroll area, tooltip. Widget gallery in the showcase. *In progress: theme, presets, transitions, label, button, check box, combo box, slider row, flex, panel and section done.* |
 | **M5 Application shell** | Custom title bar with native drag and snap, menu bar and menus, splitters, panel cards, tabs, tool rail, status bar, toasts, dialogs. |
 | **M6 Canvas and node graph** | Pan/zoom scene, spatial index, culling, level of detail. Nodes, ports, links, groups, comments, node picker, edit requests. |
 | **M7 Inspector and viewport** | Parameter sliders, linked sliders, sections, curve, gradient, point and colour editors. Embedded GPU viewport on the shared device. |
@@ -130,6 +130,9 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 | 2026-12-21 | The reference's dark hover tone is kept although body text on it is 4.19:1, below WCAG's 4.5. | Parity; hover is transient. A test stops it from getting worse. |
 | 2026-12-21 | A widget property is either fixed or a signal (`Prop<T>`); values the application owns, such as a slider's value, are always signals it passes in. | One widget type serves static and live content, and the widget never holds a copy that could disagree with the application. |
 | 2026-12-21 | Buttons may grow across a layout's axis but take no spare room along it, as Qt push buttons do. | Found by parity: the reference's full-width "Invert Output" row. |
+| 2026-12-21 | Transitions are `Tween` values a widget keeps and samples while painting; `PaintCx::animate` asks for the next frame only while one is running. | No animation objects in the tree and no timer: a settled widget costs nothing, and measured hover eases settle in 6 to 9 frames and then stop. |
+| 2026-12-21 | Popups are layers that widgets open and close from an event (`EventCx::open_layer`, `close_own_layer`); closing waits until the event is handled. | A popup list can close itself while handling its own click, focus returns to its owner in the same step, and the widget tree is never changed in the middle of routing. |
+| 2026-12-21 | Small glyphs the reference antialiases, such as the combo box arrow, are drawn as exact per-pixel coverage until the renderer draws paths. | Parity now (within ±4 per channel of the reference arrow), and the code goes away with paths. |
 
 ## Open items
 
@@ -140,8 +143,8 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 - **Interaction tested headlessly only.** The tiles example has been opened and measured idle (2 frames in 4 s), but hover, press and focus have only been exercised by the synthetic-event tests, not by hand in the window.
 - **Colour glyphs.** Emoji and other colour glyphs are not drawn yet; the atlas is coverage-only.
 - **Reference captures.** Hesiod 0.6.0 now builds locally and window captures at the reference's pixel scale work, but the new main-window capture (the `HydraulicStreamLog` example at 1918 × 1031) still needs one pass through the welcome window, which needs the user's approval to operate the app. Until then the README screenshots, which predate the current interface, remain the reference. See [Reference captures](docs/hesiod-gui-reference.md#reference-captures).
-- **Transitions.** The UI core has animation frames but no transition helper yet, so widget state changes (hover, press, check) switch instantly instead of easing over the theme's durations.
-- **Widget gaps in M4.** Combo box and its popup, text field (needs the editing model in `astra-text`), toggle, scroll area and tooltip are still to come. The check mark is a square until the renderer draws paths. Labels clip instead of eliding.
+- **Widget gaps in M4.** Text field (needs the editing model in `astra-text`), toggle, scroll area and tooltip are still to come. The check mark is a square until the renderer draws paths. Labels clip instead of eliding. A combo list longer than the window does not scroll yet; it waits for the scroll area.
+- **Popup appearance unverified.** The combo box's closed state is measured against the reference; its open list is not, because no reference capture shows it open. Its colours and spacing are reasoned from the theme until a capture exists.
 - **Windows and Linux windowed runs.** Only macOS (Metal) has been run. The code is platform-neutral, but nothing counts as working there until it has been seen working.
 - **Custom title bar on Linux and macOS.** Hesiod keeps the native caption there. What Astra offers per platform is decided by a spike in M5.
 - **CI.** The workflow is written but has never run; the repository has no remote yet.

@@ -17,7 +17,7 @@
 //!
 //! # Built so far
 //!
-//! [`Label`], [`Button`], [`CheckBox`], [`Slider`] (the reference's parameter slider),
+//! [`Label`], [`Button`], [`CheckBox`], [`ComboBox`], [`Slider`] (the reference's parameter slider),
 //! the containers [`Flex`], [`Panel`] and [`Section`], and [`Painter`] for custom drawing. Every widget takes its look
 //! from the theme through `astra-style`; values the application owns are signals.
 //!
@@ -35,6 +35,7 @@
 
 mod button;
 mod check;
+mod combo;
 mod common;
 mod containers;
 mod label;
@@ -43,6 +44,7 @@ mod slider;
 
 pub use button::Button;
 pub use check::CheckBox;
+pub use combo::ComboBox;
 pub use common::{Prop, TextCache};
 pub use containers::{Flex, Panel, PanelKind, Section};
 pub use label::Label;

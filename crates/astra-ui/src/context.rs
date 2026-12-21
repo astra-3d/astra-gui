@@ -215,6 +215,44 @@ impl EventCx<'_> {
         self.ui.pending_focus = Some(Some(self.id));
     }
 
+    /// Gives keyboard focus to `id`, or clears it, once the current event is handled.
+    pub fn set_focus(&mut self, id: Option<WidgetId>) {
+        self.ui.pending_focus = Some(id);
+    }
+
+    /// Opens an overlay layer above everything, such as a popup, and returns its root.
+    /// The root fills the window; place the popup inside it.
+    pub fn open_layer(&mut self, element: impl Into<crate::Element>) -> WidgetId {
+        self.ui.push_layer(element)
+    }
+
+    /// Closes the layer this widget is in, once the current event is handled. Does
+    /// nothing outside a layer.
+    pub fn close_own_layer(&mut self) {
+        if let Some(layer) = self.ui.layer_of(self.id) {
+            self.close_layer(layer);
+        }
+    }
+
+    /// Closes the layer `layer`, once the current event is handled.
+    pub fn close_layer(&mut self, layer: WidgetId) {
+        if !self.ui.pending_close.contains(&layer) {
+            self.ui.pending_close.push(layer);
+        }
+    }
+
+    /// Whether `layer` is an open layer that is not about to close.
+    #[must_use]
+    pub fn is_layer_open(&self, layer: WidgetId) -> bool {
+        self.ui.layers().contains(&layer) && !self.ui.pending_close.contains(&layer)
+    }
+
+    /// The window's size in logical pixels.
+    #[must_use]
+    pub fn window_size(&self) -> astra_core::Size {
+        self.ui.size()
+    }
+
     /// Gives up keyboard focus, if the widget has it.
     pub fn release_focus(&mut self) {
         if self.ui.focus == Some(self.id) {
