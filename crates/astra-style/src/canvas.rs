@@ -419,7 +419,7 @@ impl GraphStyle {
                 edge: t.edge,
                 outlines: [a.text_muted, t.focus],
                 shadow: [3., 2.],
-                detail: [0.75, 0.35],
+                detail: [0.75, 0.2],
                 small_title: 9.,
                 states: [t.error, t.line],
                 group: [12., 40., 24.],

@@ -537,13 +537,12 @@ impl<S: Scene> Widget for Canvas<S> {
                     return Stop;
                 }
                 let steps = match delta {
-                    ScrollDelta::Lines { y, .. } => *y,
                     ScrollDelta::Pixels { x, y } if cx.modifiers().shift || x.abs() > y.abs() => {
                         self.camera.set(Some(cam.pan(Vec2::new(*x, *y))));
                         self.set_hover(cx, None);
                         return Stop;
                     }
-                    ScrollDelta::Pixels { y, .. } => *y / 100.,
+                    delta => delta.zoom_steps(),
                 };
                 let next = cam.zoom_at(viewport, *position, cam.zoom() * 1.15f32.powf(steps));
                 self.camera.set_if_changed(Some(next));

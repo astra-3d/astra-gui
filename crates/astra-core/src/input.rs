@@ -39,6 +39,18 @@ pub enum ScrollDelta {
         y: f32,
     },
 }
+impl ScrollDelta {
+    /// Steps of zoom for a vertical scroll, positive for closer. A notch is at least one:
+    /// macOS reports a slowly turned wheel as a tenth of a line, which would not show.
+    pub fn zoom_steps(self) -> f32 {
+        const PIXELS: f32 = 48.;
+        match self {
+            Self::Lines { y: 0., .. } => 0.,
+            Self::Lines { y, .. } => y.signum() * y.abs().clamp(1., 6.),
+            Self::Pixels { y, .. } => y / PIXELS,
+        }
+    }
+}
 
 /// Modifier keys held down.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -185,4 +197,19 @@ pub enum ImeEvent {
     Commit(String),
     /// The input method was turned off.
     Disabled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_slow_wheel_still_zooms() {
+        let lines = |y| ScrollDelta::Lines { x: 0., y }.zoom_steps();
+        assert_eq!(
+            [lines(0.1), lines(-0.1), lines(2.), lines(0.)],
+            [1., -1., 2., 0.]
+        );
+        assert_eq!(ScrollDelta::Pixels { x: 0., y: 24. }.zoom_steps(), 0.5);
+    }
 }
