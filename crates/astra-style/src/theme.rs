@@ -267,21 +267,21 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The dark preset: cool slate surfaces with an amber accent, the colour of contour
-    /// lines on a map.
+    /// The dark preset: near-black surfaces, content darkest and panels a step above it,
+    /// with an amber accent, the colour of contour lines on a map.
     #[must_use]
     pub fn dark() -> Self {
         Self {
             kind: ThemeKind::Dark,
             look: Look::Astra,
             anchors: Anchors {
-                background: Color::from_hex(0x1A1F25),
-                surface: Color::from_hex(0x252C34),
-                text: Color::from_hex(0xE8ECF0),
-                text_muted: Color::from_hex(0x9CA8B5),
+                background: Color::from_hex(0x0C0D10),
+                surface: Color::from_hex(0x15171B),
+                text: Color::from_hex(0xECEEF1),
+                text_muted: Color::from_hex(0x949BA5),
                 accent: Color::from_hex(0xEBB04B),
-                border: Color::from_hex(0x3A444F),
-                canvas: Color::from_hex(0x161A20),
+                border: Color::from_hex(0x2A2D33),
+                canvas: Color::from_hex(0x060708),
             },
             metrics: Metrics::default(),
             typography: Typography::default(),
