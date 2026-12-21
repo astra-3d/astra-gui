@@ -5,7 +5,9 @@ use astra_layout::{Extent, SizeHint};
 use astra_style::ButtonStyle;
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
-use crate::common::{Prop, TextCache, interaction, paint_frame, text_origin};
+use crate::common::{
+    Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin,
+};
 
 /// A button that runs an action when clicked, or activated with Space or Enter while
 /// focused.
@@ -18,6 +20,7 @@ pub struct Button {
     on_click: Box<dyn FnMut()>,
     cancelled: bool,
     cache: TextCache,
+    tweens: StateTweens,
 }
 
 impl Button {
@@ -29,6 +32,7 @@ impl Button {
             on_click: Box::new(on_click),
             cancelled: false,
             cache: TextCache::default(),
+            tweens: StateTweens::default(),
         }
     }
 
@@ -68,11 +72,14 @@ impl Widget for Button {
             pressed: state.pressed && !self.cancelled,
             ..state
         };
-        let style = ButtonStyle::resolve(&cx.styles(), state);
+        let styles = cx.styles();
+        let style = ButtonStyle::resolve(&styles, state);
+        let amounts = self.tweens.update(cx, &styles, state);
+        let frame = blended_frame(|s| ButtonStyle::resolve(&styles, s).frame, state, amounts);
         let text = self.text.get();
         let layout = self.cache.get(cx.fonts(), &text, &style.text);
         let rect = cx.rect();
-        paint_frame(cx.list(), rect, &style.frame);
+        paint_frame(cx.list(), rect, &frame);
         let x = (rect.center().x - layout.size().width / 2.0).round();
         let origin = text_origin(rect, &layout, x.max(rect.min.x));
         cx.list().push_clip(rect);

@@ -6,7 +6,11 @@ use astra_reactive::Signal;
 use astra_style::CheckStyle;
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
-use crate::common::{Prop, TextCache, interaction, paint_frame, text_origin};
+use astra_ui::Tween;
+
+use crate::common::{
+    Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin,
+};
 
 /// A box with a label that toggles `checked` when clicked, or with Space while focused.
 /// Releasing the pointer outside the widget cancels the click.
@@ -16,6 +20,8 @@ pub struct CheckBox {
     checked: Signal<bool>,
     disabled: Prop<bool>,
     cache: TextCache,
+    tweens: StateTweens,
+    check: Option<Tween>,
 }
 
 impl CheckBox {
@@ -26,6 +32,8 @@ impl CheckBox {
             checked,
             disabled: Prop::Fixed(false),
             cache: TextCache::default(),
+            tweens: StateTweens::default(),
+            check: None,
         }
     }
 
@@ -54,18 +62,28 @@ impl Widget for CheckBox {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let checked = self.checked.get();
         let state = interaction(cx, self.disabled.get(), checked);
-        let style = CheckStyle::resolve(&cx.styles(), state);
+        let styles = cx.styles();
+        let style = CheckStyle::resolve(&styles, state);
+        let amounts = self.tweens.update(cx, &styles, state);
+        let mut frame = blended_frame(|s| CheckStyle::resolve(&styles, s).frame, state, amounts);
+        // The checked fill fades in and out; the first paint shows the state as it is.
+        let now = cx.elapsed();
+        let motion = styles.theme.motion;
+        let target = if checked { 1.0 } else { 0.0 };
+        let tween = self.check.get_or_insert_with(|| Tween::new(target));
+        tween.set_target(target, now, motion.fast, motion.easing);
+        let amount = tween.value(now);
+        if tween.is_running(now) {
+            cx.animate();
+        }
+        frame.background = frame.background.mix(style.checked_background, amount);
+        frame.border = frame.border.mix(style.checked_background, amount);
         let rect = cx.rect();
         let top = (rect.min.y + (rect.height() - style.size) / 2.0).round();
         let indicator = Rect::from_xywh(rect.min.x, top, style.size, style.size);
-        let mut frame = style.frame;
-        if checked {
-            frame.background = style.checked_background;
-            frame.border = style.checked_background;
-        }
         paint_frame(cx.list(), indicator, &frame);
-        if checked {
-            paint_check_mark(cx, indicator, style.mark);
+        if amount > 0.0 {
+            paint_check_mark(cx, indicator, style.mark.with_alpha(style.mark.a * amount));
         }
         let label = self.label.get();
         let layout = self.cache.get(cx.fonts(), &label, &style.text);

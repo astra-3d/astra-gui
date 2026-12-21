@@ -124,6 +124,21 @@ impl PaintCx<'_> {
         self.list
     }
 
+    /// Time since the UI was created, as of the current frame. The clock for
+    /// [`Tween`](crate::Tween)s.
+    #[must_use]
+    pub fn elapsed(&self) -> Duration {
+        self.ui.elapsed
+    }
+
+    /// Paints the widget again in the next frame, for a transition in progress. Ask on
+    /// every frame the transition runs; stop asking when it settles.
+    pub fn animate(&mut self) {
+        if !self.ui.repaint_next.contains(&self.id) {
+            self.ui.repaint_next.push(self.id);
+        }
+    }
+
     /// Whether the pointer is over the widget or one of its children. The widget is
     /// repainted when this changes.
     #[must_use]

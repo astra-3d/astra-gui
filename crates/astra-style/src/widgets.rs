@@ -114,6 +114,22 @@ pub struct FrameStyle {
 }
 
 impl FrameStyle {
+    /// `t` of the way from `self` to `other`, colours mixed and sizes interpolated; for
+    /// transitions between states.
+    #[must_use]
+    pub fn mix(self, other: FrameStyle, t: f32) -> Self {
+        let t = t.clamp(0.0, 1.0);
+        let lerp = |a: f32, b: f32| a + (b - a) * t;
+        Self {
+            background: self.background.mix(other.background, t),
+            border: self.border.mix(other.border, t),
+            border_width: lerp(self.border_width, other.border_width),
+            radius: lerp(self.radius, other.radius),
+            focus_ring: self.focus_ring.mix(other.focus_ring, t),
+            focus_ring_width: lerp(self.focus_ring_width, other.focus_ring_width),
+        }
+    }
+
     /// The default control frame.
     #[must_use]
     pub fn control(styles: &Styles, state: Interaction) -> Self {

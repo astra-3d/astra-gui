@@ -9,7 +9,7 @@ use astra_reactive::Signal;
 use astra_style::SliderStyle;
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
-use crate::common::{Prop, TextCache, interaction, paint_frame, text_origin};
+use crate::common::{Prop, StateTweens, TextCache, interaction, paint_frame, text_origin};
 
 /// A labelled slider over a numeric range.
 ///
@@ -33,6 +33,7 @@ pub struct Slider {
     label_cache: TextCache,
     value_cache: TextCache,
     sample_cache: TextCache,
+    tweens: StateTweens,
 }
 
 impl Slider {
@@ -56,6 +57,7 @@ impl Slider {
             label_cache: TextCache::default(),
             value_cache: TextCache::default(),
             sample_cache: TextCache::default(),
+            tweens: StateTweens::default(),
         }
     }
 
@@ -147,7 +149,25 @@ impl Widget for Slider {
 
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let state = interaction(cx, self.disabled.get(), false);
-        let style = SliderStyle::resolve(&cx.styles(), state);
+        let styles = cx.styles();
+        let mut style = SliderStyle::resolve(&styles, state);
+        let (hover, press) = self.tweens.update(cx, &styles, state);
+        let rest = SliderStyle::resolve(
+            &styles,
+            astra_style::Interaction {
+                hovered: false,
+                pressed: false,
+                ..state
+            },
+        );
+        let active = SliderStyle::resolve(
+            &styles,
+            astra_style::Interaction {
+                hovered: true,
+                ..state
+            },
+        );
+        style.fill = rest.fill.mix(active.fill, hover.max(press));
         let value = self.value.get();
         let rect = cx.rect();
         paint_frame(cx.list(), rect, &style.frame);

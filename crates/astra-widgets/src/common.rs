@@ -6,9 +6,9 @@ use std::sync::Arc;
 use astra_core::{Point, Rect, TextStyle};
 use astra_reactive::Signal;
 use astra_render::{Border, DisplayList};
-use astra_style::{FrameStyle, Interaction};
+use astra_style::{FrameStyle, Interaction, Styles};
 use astra_text::{FontSystem, LayoutOptions, TextLayout};
-use astra_ui::PaintCx;
+use astra_ui::{PaintCx, Tween};
 
 /// A widget property: either fixed when the widget is built, or a signal the widget
 /// follows. Reading it inside a widget's measure or paint subscribes the widget, so a
@@ -137,4 +137,74 @@ pub(crate) fn paint_frame(list: &mut DisplayList, rect: Rect, frame: &FrameStyle
 pub(crate) fn text_origin(rect: Rect, layout: &TextLayout, x: f32) -> Point {
     let top = ((rect.height() - layout.size().height) / 2.0).floor();
     Point::new(x, rect.min.y + top)
+}
+
+/// Hover and press amounts that ease over the theme's fast duration.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct StateTweens {
+    hover: Tween,
+    press: Tween,
+}
+
+impl Default for StateTweens {
+    fn default() -> Self {
+        Self {
+            hover: Tween::new(0.0),
+            press: Tween::new(0.0),
+        }
+    }
+}
+
+impl StateTweens {
+    /// Moves toward `state` and returns the current (hover, press) amounts, asking for
+    /// another frame while either is moving.
+    pub(crate) fn update(
+        &mut self,
+        cx: &mut PaintCx<'_>,
+        styles: &Styles,
+        state: Interaction,
+    ) -> (f32, f32) {
+        let now = cx.elapsed();
+        let motion = styles.theme.motion;
+        let target = |on: bool| if on { 1.0 } else { 0.0 };
+        self.hover
+            .set_target(target(state.hovered), now, motion.fast, motion.easing);
+        // A press shows at once; its release eases out.
+        let press_time = if state.pressed {
+            std::time::Duration::ZERO
+        } else {
+            motion.fast
+        };
+        self.press
+            .set_target(target(state.pressed), now, press_time, motion.easing);
+        if self.hover.is_running(now) || self.press.is_running(now) {
+            cx.animate();
+        }
+        (self.hover.value(now), self.press.value(now))
+    }
+}
+
+/// The frame for `state`, blended by the hover and press amounts so that transitions
+/// pass through the styles in between. `resolve` gives the frame for a state.
+pub(crate) fn blended_frame(
+    resolve: impl Fn(Interaction) -> FrameStyle,
+    state: Interaction,
+    (hover, press): (f32, f32),
+) -> FrameStyle {
+    let rest = resolve(Interaction {
+        hovered: false,
+        pressed: false,
+        ..state
+    });
+    let hovered = resolve(Interaction {
+        hovered: true,
+        pressed: false,
+        ..state
+    });
+    let pressed = resolve(Interaction {
+        hovered: true,
+        pressed: true,
+        ..state
+    });
+    rest.mix(hovered, hover).mix(pressed, press)
 }

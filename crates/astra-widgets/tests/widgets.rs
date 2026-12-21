@@ -317,3 +317,48 @@ fn widgets_report_sensible_sizes_when_squeezed() {
         }
     }
 }
+
+// ---- Transitions --------------------------------------------------------------------
+
+#[test]
+fn hover_eases_in_over_the_theme_duration_then_stops() {
+    let mut ui = ui([Button::new("Apply", || {}).into()]);
+    let at = ui.rect(child(&ui, 0)).unwrap().center();
+    ui.handle_input(InputEvent::PointerMove(at));
+    let mut t = Duration::from_millis(1_000);
+    let mut frames = 0;
+    let mut backgrounds = Vec::new();
+    while ui.needs_frame() && frames < 50 {
+        let (list, _) = ui.frame(t);
+        let bg = list.commands().iter().find_map(|c| match c {
+            astra_render::Command::RoundedRect { fill, .. } => Some(*fill),
+            _ => None,
+        });
+        backgrounds.push(bg.unwrap());
+        t += Duration::from_millis(16);
+        frames += 1;
+    }
+    // 100 ms at 16 ms a frame: about seven frames, then idle.
+    assert!((6..=9).contains(&frames), "{frames} frames");
+    let styles = astra_style::Styles::default();
+    assert_eq!(*backgrounds.last().unwrap(), styles.palette.field_hover);
+    assert_ne!(
+        backgrounds[0], styles.palette.field_hover,
+        "it starts at rest"
+    );
+    assert!(!ui.is_animating());
+}
+
+#[test]
+fn without_motion_state_changes_are_immediate() {
+    let mut theme = Theme::dark();
+    theme.motion = astra_style::Motion::NONE;
+    let root = Flex::column().with([Button::new("Apply", || {}).into()]);
+    let mut ui = Ui::with_theme(fonts(), theme, root);
+    ui.set_size(Size::new(200.0, 100.0));
+    ui.frame(Duration::ZERO);
+    let at = ui.rect(child(&ui, 0)).unwrap().center();
+    ui.handle_input(InputEvent::PointerMove(at));
+    ui.frame(Duration::ZERO);
+    assert!(!ui.needs_frame());
+}

@@ -112,6 +112,8 @@ pub struct Ui {
     pointer: Option<Point>,
     pub(crate) modifiers: Modifiers,
     pub(crate) animating: Vec<WidgetId>,
+    /// Widgets that asked, while painting, to paint again next frame.
+    pub(crate) repaint_next: Vec<WidgetId>,
     pub(crate) cursor: CursorIcon,
     pub(crate) elapsed: Duration,
     list: DisplayList,
@@ -148,6 +150,7 @@ impl Ui {
             pointer: None,
             modifiers: Modifiers::NONE,
             animating: Vec::new(),
+            repaint_next: Vec::new(),
             cursor: CursorIcon::Default,
             elapsed: Duration::ZERO,
             list: DisplayList::new(),
@@ -277,6 +280,7 @@ impl Ui {
         }
         self.hover_path.retain(|&h| h != id);
         self.animating.retain(|&a| a != id);
+        self.repaint_next.retain(|&a| a != id);
         let Some(node) = self.node_mut(id) else {
             return;
         };
@@ -416,7 +420,11 @@ impl Ui {
     /// widget is animating. When false, the application should not draw.
     #[must_use]
     pub fn needs_frame(&self) -> bool {
-        if self.list_stale || !self.animating.is_empty() || !self.reported.borrow().is_empty() {
+        if self.list_stale
+            || !self.animating.is_empty()
+            || !self.repaint_next.is_empty()
+            || !self.reported.borrow().is_empty()
+        {
             return true;
         }
         self.tops().any(|id| {
@@ -428,7 +436,7 @@ impl Ui {
     /// Whether some widget asked for animation frames.
     #[must_use]
     pub fn is_animating(&self) -> bool {
-        !self.animating.is_empty()
+        !self.animating.is_empty() || !self.repaint_next.is_empty()
     }
 
     fn tops(&self) -> impl Iterator<Item = WidgetId> + '_ {
@@ -473,6 +481,9 @@ impl Ui {
     pub fn frame(&mut self, elapsed: Duration) -> (&DisplayList, FrameStats) {
         self.elapsed = elapsed;
         let mut stats = FrameStats::default();
+        for id in std::mem::take(&mut self.repaint_next) {
+            self.mark_paint(id);
+        }
         let animating = std::mem::take(&mut self.animating);
         for id in animating {
             stats.animated += 1;
