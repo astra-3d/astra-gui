@@ -172,6 +172,7 @@ impl Widget for Slider {
         let rect = cx.rect();
         paint_frame(cx.list(), rect, &style.frame);
         let fraction = self.fraction(value);
+        let mut fill_rect = None;
         if fraction > 0.0 {
             // Inside the outline, with no minimum width beyond one pixel.
             let b = style.frame.border_width;
@@ -180,18 +181,35 @@ impl Widget for Slider {
             let fill = astra_core::Rect::from_xywh(inner.min.x, inner.min.y, width, inner.height());
             cx.list()
                 .fill_rounded_rect(fill, style.fill_radius, style.fill);
+            fill_rect = Some(fill);
         }
         let label = self.label.get();
         let label = self.label_cache.get(cx.fonts(), &label, &style.text);
         let text = self.format(value);
         let value_layout = self.value_cache.get(cx.fonts(), &text, &style.text);
         let value_x = rect.max.x - style.value_inset - value_layout.size().width;
-        cx.list().push_clip(rect);
-        let origin = text_origin(rect, &label, rect.min.x + style.label_inset);
-        cx.list().text(origin, &label, style.label_color);
-        let origin = text_origin(rect, &value_layout, value_x);
-        cx.list().text(origin, &value_layout, style.value_color);
-        cx.list().pop_clip();
+        let label_origin = text_origin(rect, &label, rect.min.x + style.label_inset);
+        let value_origin = text_origin(rect, &value_layout, value_x);
+        // Where the text crosses the fill and needs another colour there, each part is
+        // drawn once, clipped to its side of the fill's edge.
+        let split = fill_rect.filter(|_| {
+            style.on_fill_color != style.label_color || style.on_fill_color != style.value_color
+        });
+        let mut parts = vec![(rect, style.label_color, style.value_color)];
+        if let Some(fill) = split {
+            let right = astra_core::Rect::new(fill.max.x, rect.min.y, rect.max.x, rect.max.y);
+            let left = astra_core::Rect::new(rect.min.x, rect.min.y, fill.max.x, rect.max.y);
+            parts = vec![
+                (left, style.on_fill_color, style.on_fill_color),
+                (right, style.label_color, style.value_color),
+            ];
+        }
+        for (clip, label_color, value_color) in parts {
+            cx.list().push_clip(clip.intersect(rect));
+            cx.list().text(label_origin, &label, label_color);
+            cx.list().text(value_origin, &value_layout, value_color);
+            cx.list().pop_clip();
+        }
     }
 
     fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {

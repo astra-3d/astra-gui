@@ -40,7 +40,10 @@ mod common;
 mod containers;
 mod label;
 mod painter;
+mod scroll;
 mod slider;
+mod toggle;
+mod tooltip;
 
 pub use button::Button;
 pub use check::CheckBox;
@@ -49,4 +52,7 @@ pub use common::{Prop, TextCache};
 pub use containers::{Flex, Panel, PanelKind, Section};
 pub use label::Label;
 pub use painter::Painter;
+pub use scroll::ScrollArea;
 pub use slider::Slider;
+pub use toggle::Toggle;
+pub use tooltip::Tooltip;

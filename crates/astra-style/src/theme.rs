@@ -72,6 +72,10 @@ pub struct Metrics {
     pub status_bar_height: f32,
     /// Size of the square indicator of a check box.
     pub check_size: f32,
+    /// Width of a toggle switch's track.
+    pub toggle_width: f32,
+    /// Height of a toggle switch's track.
+    pub toggle_height: f32,
 }
 
 impl Default for Metrics {
@@ -102,6 +106,10 @@ impl Default for Metrics {
             menu_height: 30.0,
             status_bar_height: 26.0,
             check_size: 14.0,
+            // Inferred: the reference has a toggle switch but no measured one; a pill
+            // twice as wide as it is tall, as tall as the check box.
+            toggle_width: 28.0,
+            toggle_height: 14.0,
         }
     }
 }
@@ -148,6 +156,9 @@ pub struct Motion {
     pub normal: Duration,
     /// The curve for both.
     pub easing: Easing,
+    /// How long the pointer rests on a widget before its tooltip shows. A wait, not an
+    /// animation, so [`Motion::NONE`] keeps it.
+    pub tooltip_delay: Duration,
 }
 
 impl Default for Motion {
@@ -156,6 +167,8 @@ impl Default for Motion {
             fast: Duration::from_millis(100),
             normal: Duration::from_millis(200),
             easing: Easing::EaseOut,
+            // Qt's default wake-up delay for tooltips.
+            tooltip_delay: Duration::from_millis(700),
         }
     }
 }
@@ -167,6 +180,7 @@ impl Motion {
         fast: Duration::ZERO,
         normal: Duration::ZERO,
         easing: Easing::Linear,
+        tooltip_delay: Duration::from_millis(700),
     };
 }
 

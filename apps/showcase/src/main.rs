@@ -1,9 +1,9 @@
 //! The Astra showcase.
 //!
-//! This will become the widget gallery and the Hesiod-parity demo described in
-//! `docs/hesiod-gui-reference.md`. It shows the Hesiod main window: the property panel
-//! is built from Astra widgets (sections, slider rows, a button) editing signals; the
-//! rest is still a painted mock-up until its widgets exist.
+//! The Hesiod-parity demo described in `docs/hesiod-gui-reference.md`, and the widget
+//! gallery. The Hesiod main window's property panel is built from Astra widgets editing
+//! signals; the rest is still a painted mock-up until its widgets exist. The gallery
+//! shows every standard widget in its states.
 //!
 //! ```text
 //! showcase                                   open a window
@@ -14,10 +14,14 @@
 //!                                            render offscreen to a PNG, no window; each
 //!                                            --click first clicks at a logical point,
 //!                                            for example to capture an open popup
+//!
+//! --gallery                                  show the widget gallery instead
+//! --light                                    use the light theme
 //! ```
 //!
 //! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
 
+mod gallery;
 mod shell;
 
 use std::path::PathBuf;
@@ -42,9 +46,19 @@ const FONTS: [&[u8]; 2] = [
 /// heights and stems exactly (measured with `tools/parity`).
 const TEXT_HINTING: bool = true;
 
-/// Hesiod's dark theme in its interface font.
-fn theme() -> Theme {
-    Theme::dark().with_font_family(FontFamily::named("Noto Sans"))
+/// Hesiod's dark theme, or the light preset, in Hesiod's interface font.
+fn theme(light: bool) -> Theme {
+    let theme = if light { Theme::light() } else { Theme::dark() };
+    theme.with_font_family(FontFamily::named("Noto Sans"))
+}
+
+/// The Hesiod replica, or the widget gallery.
+fn root(gallery: bool) -> astra::ui::Element {
+    if gallery {
+        gallery::root()
+    } else {
+        shell::Shell::new(&mut fonts()).into_root()
+    }
 }
 
 /// A font system with only the bundled fonts, so renders do not depend on what is
@@ -64,6 +78,8 @@ struct Args {
     frames: Option<u64>,
     idle: Option<f64>,
     clicks: Vec<Point>,
+    gallery: bool,
+    light: bool,
 }
 
 fn parse_args() -> Result<Args, String> {
@@ -74,6 +90,8 @@ fn parse_args() -> Result<Args, String> {
         frames: None,
         idle: None,
         clicks: Vec::new(),
+        gallery: false,
+        light: false,
     };
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
@@ -121,9 +139,12 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or_else(|| format!("--click expects X,Y, got {v}"))?;
                 args.clicks.push(point);
             }
+            "--gallery" => args.gallery = true,
+            "--light" => args.light = true,
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
-                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]...]"
+                            [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]...] \
+                            [--gallery] [--light]"
                     .into());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -141,8 +162,8 @@ fn main() -> ExitCode {
         }
     };
     let result = match &args.screenshot {
-        Some(path) => screenshot(path, args.size, args.scale, &args.clicks),
-        None => windowed(args.frames, args.idle),
+        Some(path) => screenshot(&args, path),
+        None => windowed(&args),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -153,7 +174,8 @@ fn main() -> ExitCode {
     }
 }
 
-fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
+fn windowed(args: &Args) -> Result<(), String> {
+    let (frames, idle, gallery) = (args.frames, args.idle, args.gallery);
     let ui_scale = match std::env::var("ASTRA_UI_SCALE") {
         Ok(v) => {
             let parsed = v.parse::<f32>().unwrap_or(f32::NAN);
@@ -178,32 +200,33 @@ fn windowed(frames: Option<u64>, idle: Option<f64>) -> Result<(), String> {
             resizable: true,
         },
         ui_scale,
-        background: BACKGROUND,
+        background: background(args.light),
         text_hinting: TEXT_HINTING,
         exit_after_frames: frames,
         exit_after: idle.map(std::time::Duration::from_secs_f64),
-        theme: theme(),
+        theme: theme(args.light),
     };
-    let report = astra::run_ui(options, fonts, || {
-        shell::Shell::new(&mut fonts()).into_root()
-    })
-    .map_err(|e| e.to_string())?;
+    let report = astra::run_ui(options, fonts, move || root(gallery)).map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
     println!("frames presented: {}", report.frames);
     Ok(())
 }
 
-fn screenshot(
-    path: &PathBuf,
-    (width, height): (u32, u32),
-    scale: f32,
-    clicks: &[Point],
-) -> Result<(), String> {
+/// The clear colour behind the interface: the theme's background.
+fn background(light: bool) -> Color {
+    if light {
+        theme(true).anchors.background
+    } else {
+        BACKGROUND
+    }
+}
+
+fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
+    let ((width, height), scale, clicks) = (args.size, args.scale, &args.clicks);
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
     renderer.set_text_hinting(TEXT_HINTING);
-    let root = shell::Shell::new(&mut fonts()).into_root();
-    let mut ui = Ui::with_theme(fonts(), theme(), root);
+    let mut ui = Ui::with_theme(fonts(), theme(args.light), root(args.gallery));
     ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
     ui.frame(std::time::Duration::ZERO);
     for &position in clicks {
@@ -218,7 +241,7 @@ fn screenshot(
     }
     let (list, _) = ui.frame(std::time::Duration::ZERO);
     let (image, stats) = renderer
-        .render_to_image(&gpu, list, width, height, scale, BACKGROUND)
+        .render_to_image(&gpu, list, width, height, scale, background(args.light))
         .map_err(|e| e.to_string())?;
 
     let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;

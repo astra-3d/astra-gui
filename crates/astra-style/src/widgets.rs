@@ -211,6 +211,8 @@ pub struct SliderStyle {
     pub label_color: Color,
     /// Value colour.
     pub value_color: Color,
+    /// Label and value colour where they lie over the fill.
+    pub on_fill_color: Color,
     /// From the left edge to the label.
     pub label_inset: f32,
     /// From the value to the right edge.
@@ -246,6 +248,15 @@ impl SliderStyle {
                     ..state
                 },
             ),
+            // Text keeps its colour over the fill where that reaches 3:1, the minimum for
+            // interface elements, as in the dark preset (3.75:1, the reference's look);
+            // otherwise it takes the on-accent colour there (light preset: 2.9:1 becomes
+            // 5.8:1).
+            on_fill_color: if state.disabled || text_color.contrast(fill) >= 3.0 {
+                text_color
+            } else {
+                p.on_accent
+            },
             fill,
             fill_radius: m.fill_radius,
             text: styles.theme.typography.body.clone(),
@@ -423,6 +434,176 @@ impl CheckStyle {
                 p.anchors.text
             },
             gap: m.spacing,
+        }
+    }
+}
+
+/// How a toggle switch looks: a pill-shaped track with a round thumb that slides to the
+/// right when on.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ToggleStyle {
+    /// Track interior when off.
+    pub track: Color,
+    /// Track interior when on.
+    pub track_on: Color,
+    /// Track outline when off; when on, the outline takes the on colour.
+    pub track_border: Color,
+    /// Outline width.
+    pub border_width: f32,
+    /// The thumb when off.
+    pub thumb: Color,
+    /// The thumb when on.
+    pub thumb_on: Color,
+    /// Track width.
+    pub width: f32,
+    /// Track height.
+    pub height: f32,
+    /// Between the track's edge and the thumb.
+    pub thumb_inset: f32,
+    /// Focus ring colour.
+    pub focus_ring: Color,
+    /// Focus ring width.
+    pub focus_ring_width: f32,
+    /// Label font.
+    pub text: TextStyle,
+    /// Label colour.
+    pub text_color: Color,
+    /// Between the track and the label.
+    pub gap: f32,
+}
+
+impl ToggleStyle {
+    /// The default toggle switch.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let frame = FrameStyle::control(styles, state);
+        let (track_on, thumb, thumb_on, text_color) = if state.disabled {
+            (
+                p.anchors.accent.mix(p.field, 0.6),
+                p.text_disabled,
+                p.text_disabled,
+                p.text_disabled,
+            )
+        } else {
+            (
+                p.anchors.accent,
+                p.anchors.text_muted,
+                p.on_accent,
+                p.anchors.text,
+            )
+        };
+        Self {
+            track: frame.background,
+            track_on,
+            track_border: frame.border,
+            border_width: m.border_width,
+            thumb,
+            thumb_on,
+            width: m.toggle_width,
+            height: m.toggle_height,
+            thumb_inset: 2.0,
+            focus_ring: frame.focus_ring,
+            focus_ring_width: m.focus_ring_width,
+            text: styles.theme.typography.body.clone(),
+            text_color,
+            gap: m.spacing,
+        }
+    }
+}
+
+/// How a scroll area's scroll bar looks: a thin rounded thumb over the content, at the
+/// right edge, shown only when the content overflows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ScrollBarStyle {
+    /// Thickness of the thumb.
+    pub width: f32,
+    /// Between the bar and the area's edges.
+    pub inset: f32,
+    /// The track behind the thumb; transparent for none.
+    pub track: Color,
+    /// The thumb.
+    pub thumb: Color,
+    /// Shortest thumb, however long the content.
+    pub min_thumb: f32,
+    /// Distance one wheel notch scrolls.
+    pub wheel_step: f32,
+    /// Distance an arrow key scrolls.
+    pub line_step: f32,
+}
+
+impl ScrollBarStyle {
+    /// The default scroll bar. `state.hovered` and `state.pressed` are the thumb's.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let p = &styles.palette;
+        // Reasoned, not measured: the border tone at rest, brightening toward muted text
+        // under the pointer and reaching it while dragged.
+        let thumb = if state.pressed {
+            p.anchors.text_muted
+        } else if state.hovered {
+            p.anchors.border.mix(p.anchors.text_muted, 0.5)
+        } else {
+            p.anchors.border
+        };
+        Self {
+            width: 6.0,
+            inset: 2.0,
+            track: Color::TRANSPARENT,
+            thumb,
+            min_thumb: 20.0,
+            wheel_step: 3.0 * (styles.theme.metrics.control_height - 5.0),
+            line_step: styles.theme.metrics.control_height - 5.0,
+        }
+    }
+}
+
+/// How a tooltip looks: a small card of text near the pointer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TooltipStyle {
+    /// Interior.
+    pub background: Color,
+    /// Outline colour.
+    pub border: Color,
+    /// Outline width.
+    pub border_width: f32,
+    /// Corner radius.
+    pub radius: f32,
+    /// Between the outline and the text, horizontally and vertically.
+    pub padding: (f32, f32),
+    /// Text font.
+    pub text: TextStyle,
+    /// Text colour.
+    pub text_color: Color,
+    /// Shadow colour; transparent for none.
+    pub shadow: Color,
+    /// Shadow blur.
+    pub shadow_blur: f32,
+    /// How far below the pointer the tooltip's top sits, clearing the cursor.
+    pub pointer_gap: f32,
+    /// Nearest the tooltip comes to the window's edges.
+    pub edge_margin: f32,
+}
+
+impl TooltipStyle {
+    /// The default tooltip.
+    #[must_use]
+    pub fn resolve(styles: &Styles) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        // Reasoned, not measured: the raised surface tone, outlined like cards, in the
+        // small text size.
+        Self {
+            background: p.surface_alt,
+            border: p.anchors.border,
+            border_width: m.border_width,
+            radius: m.card_radius,
+            padding: (8.0, 4.0),
+            text: styles.theme.typography.small.clone(),
+            text_color: p.anchors.text,
+            shadow: Color::BLACK.with_alpha(0.3),
+            shadow_blur: 8.0,
+            pointer_gap: 20.0,
+            edge_margin: 4.0,
         }
     }
 }

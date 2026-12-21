@@ -465,3 +465,383 @@ fn combo_list_flips_above_near_the_bottom_edge() {
     let list_rect = ui.rect(list).unwrap();
     assert!(list_rect.max.y < row.min.y, "above the box: {list_rect:?}");
 }
+
+// ---- Toggle -------------------------------------------------------------------------
+
+#[test]
+fn toggle_flips_on_click_space_and_enter_and_cancels_outside() {
+    let on = signal(false);
+    let mut ui = ui([astra_widgets::Toggle::new(on).label("Snap to grid").into()]);
+    let id = child(&ui, 0);
+    let rect = ui.rect(id).unwrap();
+    // Track 28 wide, then the label; the row is as tall as the text.
+    assert!(
+        rect.width() > 28.0 + 8.0 && rect.height() >= 14.0,
+        "{rect:?}"
+    );
+    press(&mut ui, rect.center());
+    release(&mut ui, rect.center());
+    assert!(on.get());
+    press(&mut ui, rect.center());
+    release(&mut ui, Point::new(150.0, 180.0));
+    assert!(on.get(), "releasing outside cancels");
+    ui.set_focus(Some(id));
+    key(&mut ui, NamedKey::Space);
+    assert!(!on.get());
+    key(&mut ui, NamedKey::Enter);
+    assert!(on.get());
+    let node = ui.semantics().into_iter().find(|n| n.role == Role::Switch);
+    let node = node.expect("a switch in the semantics");
+    assert_eq!(node.label.as_deref(), Some("Snap to grid"));
+    assert_eq!(node.value.as_deref(), Some("on"));
+}
+
+#[test]
+fn disabled_toggle_ignores_input_and_leaves_the_focus_order() {
+    let on = signal(false);
+    let mut ui = ui([astra_widgets::Toggle::new(on).disabled(true).into()]);
+    let rect = ui.rect(child(&ui, 0)).unwrap();
+    press(&mut ui, rect.center());
+    release(&mut ui, rect.center());
+    assert!(!on.get());
+    key(&mut ui, NamedKey::Tab);
+    assert_eq!(ui.focus(), None);
+}
+
+#[test]
+fn toggle_thumb_slides_and_then_stops_asking_for_frames() {
+    let on = signal(false);
+    let mut ui = ui([astra_widgets::Toggle::new(on).into()]);
+    let thumb_x = |ui: &Ui| {
+        // The thumb is the last shape painted: a 10 px circle.
+        ui.display_list()
+            .commands()
+            .iter()
+            .rev()
+            .find_map(|c| match c {
+                astra_render::Command::RoundedRect { rect, .. }
+                    if (rect.width() - 10.0).abs() < 1e-3 =>
+                {
+                    Some(rect.min.x)
+                }
+                _ => None,
+            })
+            .expect("a thumb")
+    };
+    let start = thumb_x(&ui);
+    assert_eq!(start, 12.0, "2 px inside the track at x = 10");
+    on.set(true);
+    let mut t = Duration::ZERO;
+    let mut frames = 0;
+    let mut last = start;
+    while ui.needs_frame() {
+        t += Duration::from_millis(16);
+        ui.frame(t);
+        let x = thumb_x(&ui);
+        assert!(x >= last, "moves one way only");
+        last = x;
+        frames += 1;
+        assert!(frames < 60, "settles");
+    }
+    // Travel: 28 - 2 * 2 - 10 = 14.
+    assert_eq!(last, 26.0);
+    assert!(
+        frames >= 10,
+        "eased over the normal duration, not a jump: {frames}"
+    );
+}
+
+// ---- Scroll area --------------------------------------------------------------------
+
+/// A scroll area over `rows` buttons, 27 tall and 4 apart, in the 300 × 200 window: the
+/// area is 280 × 180 at (10, 10).
+fn scroll_ui(rows: usize, offset: astra_reactive::Signal<f32>, clicks: Rc<Cell<usize>>) -> Ui {
+    let buttons = (0..rows).map(|i| {
+        let clicks = clicks.clone();
+        let on_click = move || {
+            if i == 0 {
+                clicks.set(clicks.get() + 1);
+            }
+        };
+        Button::new(format!("Row {i}"), on_click).into()
+    });
+    ui([astra_widgets::ScrollArea::new()
+        .offset(offset)
+        .with(Flex::column().spacing(4.0).with(buttons))])
+}
+
+fn scroll(ui: &mut Ui, at: Point, delta: astra_core::ScrollDelta) {
+    ui.handle_input(InputEvent::PointerMove(at));
+    ui.handle_input(InputEvent::Scroll(delta));
+}
+
+fn settle(ui: &mut Ui) -> usize {
+    let mut t = Duration::from_secs(1);
+    let mut frames = 0;
+    while ui.needs_frame() {
+        t += Duration::from_millis(16);
+        ui.frame(t);
+        frames += 1;
+        assert!(frames < 100, "settles");
+    }
+    frames
+}
+
+#[test]
+fn scroll_area_places_content_at_the_offset_and_clamps_it() {
+    let offset = signal(0.0f32);
+    let mut ui = scroll_ui(20, offset, Rc::default());
+    let area = child(&ui, 0);
+    assert_eq!(
+        ui.rect(area).unwrap(),
+        Rect::from_xywh(10.0, 10.0, 280.0, 180.0)
+    );
+    let content = ui.children(area)[0];
+    // 20 rows of 27 with 19 gaps of 4: 616 tall.
+    assert_eq!(
+        ui.rect(content).unwrap(),
+        Rect::from_xywh(10.0, 10.0, 280.0, 616.0)
+    );
+    offset.set(100.0);
+    ui.frame(Duration::ZERO);
+    assert_eq!(ui.rect(content).unwrap().min.y, -90.0);
+    offset.set(10_000.0);
+    ui.frame(Duration::ZERO);
+    // Shown clamped: the content's bottom meets the area's.
+    assert_eq!(ui.rect(content).unwrap().max.y, 190.0);
+}
+
+#[test]
+fn scroll_area_wheel_eases_trackpad_follows_and_ends_pass_on() {
+    let offset = signal(0.0f32);
+    let mut ui = scroll_ui(20, offset, Rc::default());
+    let inside = Point::new(150.0, 100.0);
+    // Already at the top: scrolling up is not used, so it can reach an outer area.
+    scroll(
+        &mut ui,
+        inside,
+        astra_core::ScrollDelta::Lines { x: 0.0, y: 1.0 },
+    );
+    assert_eq!(offset.get(), 0.0);
+    assert!(!ui.is_animating(), "nothing to ease toward");
+    // One notch down: three lines of 20 px, eased over several frames, then idle.
+    scroll(
+        &mut ui,
+        inside,
+        astra_core::ScrollDelta::Lines { x: 0.0, y: -1.0 },
+    );
+    let frames = settle(&mut ui);
+    assert_eq!(offset.get(), 60.0);
+    assert!(frames >= 4, "eased, not a jump: {frames} frames");
+    // A trackpad moves by its exact distance at once.
+    scroll(
+        &mut ui,
+        inside,
+        astra_core::ScrollDelta::Pixels { x: 0.0, y: -15.5 },
+    );
+    assert_eq!(offset.get(), 75.5);
+    // Past the end it clamps: 616 - 180 = 436.
+    scroll(
+        &mut ui,
+        inside,
+        astra_core::ScrollDelta::Pixels { x: 0.0, y: -1000.0 },
+    );
+    assert_eq!(offset.get(), 436.0);
+}
+
+#[test]
+fn scroll_area_paints_and_hits_only_what_is_visible() {
+    let offset = signal(0.0f32);
+    let clicks = Rc::new(Cell::new(0));
+    let mut ui = scroll_ui(1000, offset, clicks.clone());
+    // 1,000 rows, but only the six that reach into the 180 px area were painted.
+    let content = ui.children(child(&ui, 0))[0];
+    let painted = ui
+        .children(content)
+        .iter()
+        .filter(|&&row| ui.rect(row).unwrap().max.y > 10.0 && ui.rect(row).unwrap().min.y < 190.0)
+        .count();
+    assert_eq!(painted, 6);
+    let texts = |ui: &Ui| {
+        ui.display_list()
+            .commands()
+            .iter()
+            .filter(|c| matches!(c, astra_render::Command::Text { .. }))
+            .count()
+    };
+    assert_eq!(texts(&ui), 6);
+    // Scrolling paints the rows that come into view, and only them.
+    offset.set(31.0 * 500.0);
+    let (_, stats) = ui.frame(Duration::ZERO);
+    assert!(stats.painted < 20, "painted {}", stats.painted);
+    assert_eq!(texts(&ui), 6);
+    // Row 0 is now far above the area: its old place is outside, so nothing gets it.
+    press(&mut ui, Point::new(150.0, 5.0));
+    release(&mut ui, Point::new(150.0, 5.0));
+    offset.set(0.0);
+    ui.frame(Duration::ZERO);
+    press(&mut ui, Point::new(100.0, 20.0));
+    release(&mut ui, Point::new(100.0, 20.0));
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn scroll_bar_drags_pages_and_keys_scroll_from_a_focused_child() {
+    let offset = signal(0.0f32);
+    let mut ui = scroll_ui(20, offset, Rc::default());
+    let area = child(&ui, 0);
+    let bar = ui.children(area)[1];
+    // 6 wide, 2 in from the right and top edges.
+    assert_eq!(
+        ui.rect(bar).unwrap(),
+        Rect::from_xywh(282.0, 12.0, 6.0, 176.0)
+    );
+    // Thumb: 176 * 180 / 616 = 51.4, rounded to 51, at the top. Drag it down by the
+    // whole travel of 125 px: the end.
+    press(&mut ui, Point::new(285.0, 30.0));
+    ui.handle_input(InputEvent::PointerMove(Point::new(285.0, 30.0 + 125.0)));
+    assert_eq!(offset.get(), 436.0);
+    // Escape during a drag puts the offset back.
+    key(&mut ui, NamedKey::Escape);
+    assert_eq!(offset.get(), 0.0);
+    release(&mut ui, Point::new(285.0, 155.0));
+    // Pressing below the thumb moves one viewport.
+    press(&mut ui, Point::new(285.0, 150.0));
+    release(&mut ui, Point::new(285.0, 150.0));
+    assert_eq!(offset.get(), 180.0);
+    // Keys a focused button does not use bubble to the area.
+    let content = ui.children(area)[0];
+    ui.set_focus(Some(ui.children(content)[7]));
+    key(&mut ui, NamedKey::Home);
+    assert_eq!(offset.get(), 0.0);
+    key(&mut ui, NamedKey::PageDown);
+    assert_eq!(offset.get(), 160.0);
+    key(&mut ui, NamedKey::End);
+    assert_eq!(offset.get(), 436.0);
+}
+
+// ---- Tooltip ------------------------------------------------------------------------
+
+fn tooltip_ui(clicks: Rc<Cell<usize>>) -> Ui {
+    let button = Button::new("Export", move || clicks.set(clicks.get() + 1));
+    ui([astra_widgets::Tooltip::new("Write the heightmap to a file").with(button)])
+}
+
+fn tip(ui: &Ui) -> Option<Rect> {
+    let layer = *ui.layers().first()?;
+    ui.rect(ui.children(layer)[0])
+}
+
+/// Advances the clock to `t` and draws if anything is due, as the runner would.
+fn at(ui: &mut Ui, t: Duration) {
+    ui.set_time(t);
+    if ui.needs_frame() {
+        ui.frame(t);
+    }
+}
+
+#[test]
+fn tooltip_shows_after_resting_without_frames_while_waiting() {
+    let mut ui = tooltip_ui(Rc::default());
+    let over = Point::new(100.0, 20.0);
+    ui.set_time(Duration::from_secs(1));
+    ui.handle_input(InputEvent::PointerMove(over));
+    ui.frame(Duration::from_secs(1));
+    // Waiting is free: nothing to draw until the delay of 700 ms is over.
+    at(&mut ui, Duration::from_millis(1699));
+    assert!(!ui.needs_frame() && tip(&ui).is_none());
+    at(&mut ui, Duration::from_millis(1700));
+    let card = tip(&ui).expect("shown after the delay");
+    // Below the pointer, clearing the cursor, starting at its x.
+    assert_eq!((card.min.x, card.min.y), (100.0, 40.0));
+    let node = ui.semantics().into_iter().find(|n| n.role == Role::ToolTip);
+    assert_eq!(
+        node.and_then(|n| n.label).as_deref(),
+        Some("Write the heightmap to a file")
+    );
+    // It takes no pointer: the button below is still what the pointer finds.
+    assert_ne!(
+        ui.hit_test(card.center()),
+        Some(ui.children(ui.layers()[0])[0])
+    );
+    assert!(!ui.needs_frame(), "idle again once shown");
+}
+
+#[test]
+fn tooltip_closes_on_leave_and_press_and_waits_again_after_moving() {
+    let clicks = Rc::new(Cell::new(0));
+    let mut ui = tooltip_ui(clicks.clone());
+    let over = Point::new(100.0, 20.0);
+    ui.handle_input(InputEvent::PointerMove(over));
+    at(&mut ui, Duration::from_millis(700));
+    assert!(tip(&ui).is_some());
+    // Leaving closes it.
+    ui.set_time(Duration::from_millis(800));
+    ui.handle_input(InputEvent::PointerMove(Point::new(100.0, 150.0)));
+    at(&mut ui, Duration::from_millis(800));
+    assert!(tip(&ui).is_none());
+    // Back over the button, moving at 1.0 s and again at 1.5 s: shown 700 ms after the
+    // last move, not after the first.
+    ui.set_time(Duration::from_millis(1000));
+    ui.handle_input(InputEvent::PointerMove(over));
+    ui.set_time(Duration::from_millis(1500));
+    ui.handle_input(InputEvent::PointerMove(Point::new(110.0, 20.0)));
+    at(&mut ui, Duration::from_millis(1700));
+    assert!(tip(&ui).is_none());
+    at(&mut ui, Duration::from_millis(2200));
+    assert!(tip(&ui).is_some());
+    // A press closes it and still reaches the button.
+    press(&mut ui, Point::new(110.0, 20.0));
+    release(&mut ui, Point::new(110.0, 20.0));
+    assert!(tip(&ui).is_none());
+    assert_eq!(clicks.get(), 1);
+}
+
+#[test]
+fn tooltip_stays_inside_the_window() {
+    let mut ui = tooltip_ui(Rc::default());
+    // The button spans the row; rest the pointer near its right end and move the row to
+    // the bottom by making the window just tall enough.
+    ui.set_size(Size::new(300.0, 50.0));
+    ui.frame(Duration::ZERO);
+    ui.handle_input(InputEvent::PointerMove(Point::new(285.0, 30.0)));
+    at(&mut ui, Duration::from_millis(700));
+    let card = tip(&ui).expect("shown");
+    // Shifted left to end 4 px inside the right edge, and above the pointer, since below
+    // there is no room.
+    assert_eq!(card.max.x, 296.0);
+    assert!(card.max.y <= 30.0 && card.min.y >= 4.0, "{card:?}");
+}
+
+#[test]
+fn slider_text_over_the_fill_stays_readable_in_both_presets() {
+    let colors = |theme: Theme| {
+        let root = Flex::column()
+            .padding(Insets::uniform(10.0))
+            .with([Slider::new("Strength", signal(0.5), 0.0..=1.0).into()]);
+        let mut ui = Ui::with_theme(fonts(), theme, root);
+        ui.set_size(Size::new(300.0, 100.0));
+        ui.frame(Duration::ZERO);
+        ui.display_list()
+            .commands()
+            .iter()
+            .filter_map(|c| match c {
+                astra_render::Command::Text { color, .. } => Some(*color),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    // Dark: the text already reaches 3:1 on the accent, so it is drawn once per string,
+    // in its own colour, as in the reference.
+    let dark = Theme::dark();
+    assert_eq!(colors(dark.clone()), vec![dark.anchors.text; 2]);
+    // Light: dark text on the accent would be 2.9:1, so the part over the fill is drawn
+    // in the on-accent colour and the rest in the text colour.
+    let light = Theme::light();
+    let palette = light.palette();
+    let drawn = colors(light.clone());
+    assert_eq!(drawn.len(), 4);
+    assert_eq!(&drawn[..2], &[palette.on_accent; 2]);
+    assert_eq!(&drawn[2..], &[light.anchors.text; 2]);
+    assert!(palette.on_accent.contrast(light.anchors.accent) >= 4.5);
+}
