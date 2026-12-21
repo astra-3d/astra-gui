@@ -56,6 +56,7 @@ mod dialog;
 mod document;
 mod drawer;
 mod dropdown;
+mod dynamic;
 mod editors;
 mod icon;
 mod icon_button;
@@ -76,6 +77,7 @@ mod text_field;
 mod title_bar;
 mod toggle;
 mod tooltip;
+mod tree;
 
 pub use button::Button;
 pub use check::CheckBox;
@@ -89,6 +91,7 @@ pub use dialog::{Dialog, SearchPalette};
 pub use document::{CodeBlock, MarkdownView, Message, MessageList, RichText};
 pub use drawer::{Drawer, Side};
 pub use dropdown::{Dropdown, MenuEntry};
+pub use dynamic::Dynamic;
 pub use editors::{
     ArrayEditor, ColorPicker, Curve, CurveEditor, GRADIENT_PRESETS, Gradient, GradientEditor,
     GradientPreset, PointEditor, VectorEditor, XYPad,
@@ -111,3 +114,4 @@ pub use text_field::{TextArea, TextField};
 pub use title_bar::TitleBar;
 pub use toggle::Toggle;
 pub use tooltip::Tooltip;
+pub use tree::{TreeItem, TreePath, TreeView};

@@ -6,7 +6,7 @@
 // which is what makes those impls sound.
 #![allow(unsafe_code)]
 
-use astra_core::{CornerRadii, Rect, Size};
+use astra_core::{CornerRadii, Point, Rect, Size};
 use astra_text::{GlyphKey, SUBPIXEL_STEPS};
 use bytemuck::{Pod, Zeroable};
 
@@ -113,13 +113,18 @@ pub(crate) fn prepare(
                 origin,
                 ref layout,
                 color,
+                upward,
             } => {
                 // Glyphs may overhang the layout box (side bearings, italics), so cull the
                 // paragraph with a margin of one line height.
                 let margin = layout.size().height;
-                let area = Rect::from_origin_size(origin, layout.size())
-                    .inflate(margin, margin)
-                    .scale(scale);
+                let size = layout.size();
+                let extent = if upward {
+                    Rect::from_xywh(origin.x, origin.y - size.width, size.height, size.width)
+                } else {
+                    Rect::from_origin_size(origin, size)
+                };
+                let area = extent.inflate(margin, margin).scale(scale);
                 if !area.overlaps(clip.rect)
                     || (color.a <= 0.0
                         && !layout
@@ -139,8 +144,9 @@ pub(crate) fn prepare(
                     let ppem = run.font_size() * scale;
                     for g in run.glyphs() {
                         // Baselines snap to whole pixels; x keeps a subpixel step.
-                        let x = ((origin.x + g.x) * scale * steps).round() / steps;
-                        let y = ((origin.y + g.y) * scale).round();
+                        let start = if upward { Point::ZERO } else { origin };
+                        let x = ((start.x + g.x) * scale * steps).round() / steps;
+                        let y = ((start.y + g.y) * scale).round();
                         let ix = x.floor();
                         let step = ((x - ix) * steps) as u8;
                         let key = GlyphKey::new(&run, g.id, ppem, step);
@@ -154,18 +160,27 @@ pub(crate) fn prepare(
                         };
                         let x0 = ix + glyph.left as f32;
                         let y0 = y - glyph.top as f32;
-                        let quad = Rect::from_xywh(x0, y0, glyph.width as f32, glyph.height as f32);
+                        let (w, h) = (glyph.width as f32, glyph.height as f32);
+                        let mut quad = Rect::from_xywh(x0, y0, w, h);
+                        let mut texel = [glyph.x as f32 - x0, glyph.y as f32 - y0, 0.0, 0.0];
+                        if upward {
+                            let (left, bottom) =
+                                ((origin.x * scale).round(), (origin.y * scale).round());
+                            quad = Rect::from_xywh(left + y0, bottom - x0 - w, h, w);
+                            texel[0] += bottom;
+                            texel[1] -= left;
+                        }
                         let bounds = quad.intersect(clip.rect);
                         if bounds.is_empty() {
                             continue;
                         }
                         out.instances.push(Instance {
                             bounds: rect_array(bounds),
-                            shape: [glyph.x as f32 - x0, glyph.y as f32 - y0, 0.0, 0.0],
+                            shape: texel,
                             radii: [0.0; 4],
                             fill,
                             border_color: [0.0; 4],
-                            params: [0.0, 0.0, KIND_GLYPH, f32::from(glyph.color)],
+                            params: [0.0, f32::from(upward), KIND_GLYPH, f32::from(glyph.color)],
                             clip: rect_array(clip.rect),
                             clip_radii: clip.radii.to_array(),
                         });
@@ -184,7 +199,7 @@ pub(crate) fn prepare(
                 out.instances.push(Instance {
                     bounds: rect_array(bounds),
                     shape: rect_array(shape),
-                    params: [0., 0., KIND_LAYER, 0.],
+                    params: [0., 0., KIND_LAYER, f32::from(layer.pixel_size().is_some())],
                     clip: rect_array(clip.rect),
                     clip_radii: clip.radii.to_array(),
                     ..Instance::zeroed()

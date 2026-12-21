@@ -170,7 +170,7 @@ Astra does not take icons from Hesiod. See the `astra-clean-room` skill.
 
 - **Embedded browser.** Hesiod uses a web view for some content, such as its HTML quick-start page and an optional online heightmap tool. Astra has no web view. Such content is drawn with native rich text or opened in the system browser.
 - **ImGui overlays** inside the terrain view. In Astra these are ordinary widgets layered over the viewport.
-- **The terrain renderer and the graph engine.** The showcase uses stand-in content.
+- **The terrain renderer and the graph engine.** The replica has its own viewer, its own graph evaluation and its own, simpler algorithms; see [The working replica](#the-working-replica).
 
 ## Parity checklist
 
@@ -202,7 +202,7 @@ Astra does not take icons from Hesiod. See the `astra-clean-room` skill.
 The replica in `apps/showcase` must look the same as Hesiod. "The same" is measured, not judged by eye, with `tools/parity`:
 
 ```sh
-cargo run -p showcase -- --replica --screenshot astra.png --size 1918x1031 --scale 1
+cargo run --release -p showcase -- --replica --screenshot astra.png --size 1525x1068 --scale 1
 cargo run -p parity -- hesiod.png astra.png --diff diff.png [--exclude X,Y,W,H]...
 ```
 
@@ -229,6 +229,23 @@ Captures stay outside the repository: they show GPL-licensed software. What is n
 **The macOS build is not a parity reference** *(2026-12-21)*. The project owner reports serious GUI problems in Hesiod's macOS build (buttons, window sizes and more look wrong) that its Windows build does not have; the reference screenshots were rendered on Linux. A Mac capture may still answer behavioural questions (what opens where, which states exist), but no colour, metric or pixel comparison is taken from it. Reference captures must come from a Linux build, for example one run headless in a container. Observed on the Mac while trying: the example picker in the welcome window lists 8 curated projects, and `HydraulicStreamLog` is not among them; it is one of the per-node examples and opens through "Open From File...". The main window then opened at about 1010 × 545 Qt pixels.
 
 **Welcome window** *(observed, 0.6.0)*. On start, before the main window, a 900 × 740 window titled "Welcome to Hesiod 0.6.0", in its own frameless chrome with a close mark at the top right. Left half: the wordmark and subtitle over a large faint logo, the version at the bottom, a "Show at startup" check box below. Right half: a primary "New Project" button (accent-tinted outline), an "Open From File..." button, a search field for recent projects with a magnifier icon, a "RECENT PROJECTS" caption in spaced capitals with an empty-state line, and at the bottom an "Open Examples" card with a terrain image, a title and a "8 starting points to explore" subtitle. Opening a project file from the command line or by a file-open event does not skip it.
+
+**Current target: the June 2026 documentation images.** Hesiod's documentation (commit `b5f3a018`, 2026-06-05) contains 1525 × 1068 captures of the current interface, rendered on Linux: `gs-04-erosion.png` (a noise node feeding an erosion node, with the property panel open) and `gs-02-workspace.png` (the Render settings panel open). The replica opens in the state of the first one. These images replace the README screenshots as the target; the April measurements below remain only as history where the two disagree.
+
+### Measurements from the June 2026 captures
+
+| Item | Value |
+|---|---|
+| Slider rows, push buttons, combo boxes | 22, 24 and 26 high, 4 apart |
+| Section title | Baseline 15 above the card |
+| Scroll bar | 13 wide with a place of its own; a hollow raised frame instead of a filled thumb, and a square button at each end |
+| Node library | Rows 14 high, each level 12 further right. Category rows carry their colour at about half strength, the rows below them at about 15% |
+| Node card | 128.4 wide; title above the card; a header in the category colour; one row per port, inputs first, then outputs, with their names; a square picture and a 9.2 footer |
+| Selection | Card outline and title in the selection green |
+| Category colours | Primitive `#2AA198`, Erosion `#CB4B16`, Filter and Operator `#6C71C4`, Debug `#C80000`, Hydrology `#268BD2`, Converter `#BBB5A3`, Math and Terrain Features `#859900`, Geometry `#B58900`, Routing `#D33682`, Texture black, Boundaries and Export `#6C6C6C` |
+| Tool rail | 10 tools on `#141414` at the left edge of the graph |
+
+The library lists 246 node kinds. Their names, categories, ports and setting names were taken as facts from the documentation of the same commit; its descriptions were not.
 
 ### Measurements from the provisional reference
 
@@ -274,3 +291,12 @@ From the README screenshot of 2026-04 (1918 × 1031, dark theme):
 | 2026-12-21 | M1 mock-up: rectangles, borders, shadows and clips only | 85.4% | Text, icons, node links and thumbnails, viewer gradient, slider value fractions |
 | 2026-12-21 | M2: text added, hinted Noto Sans; menu rules; slider rows corrected to 25 px with inset fills | 86.95% (property panel 90.9%, menu bar 98.0%) | Icons, LCD antialiasing and text gamma, viewer gradients, node links and thumbnails, rotated side-tab text |
 | 2026-12-21 | M4: property panel built from widgets; combo box with drop-down button; button and combo heights, card padding and outlines re-measured | 87.80% (property panel 92.1%; every card and row edge in it now on the reference's pixel) | As above; in the panel, only glyph antialiasing (LCD and gamma) remains |
+| 2026-12-21 | Working replica against the June capture `gs-04-erosion.png`, at 1525 × 1068 | 93.39%, also leaving out the node pictures and the library tree, which is scrolled elsewhere in the capture (77.89% with the tree; property panel 90.91%) | The font: the capture uses DejaVu Sans, the replica Noto Sans. Icon weights, node outline antialiasing |
+
+### The working replica
+
+`cargo run --release -p showcase -- --replica` opens it. It is an application, not a painted picture: everything in the window is an Astra widget bound to a document.
+
+- **Works.** Adding nodes from the library (search, double-click, drag) and from the add-node palette; connecting, moving, deleting, copying, undo and redo; the property panel of every node kind, with backup, revert and reset; pinning; resolutions from 512 to 4096; saving and opening projects; exporting a heightmap as PNG; three example projects; the 3D viewer with orbit, zoom, pan and its Render settings.
+- **Computation.** Runs on a worker thread, first at 128 and 256 pixels and then at full size. A test runs all 246 kinds with default settings: 161 produce a result of their own, 35 hand their input on unchanged (several of them, such as `Gain`, because their defaults change nothing), and 50 give no heightmap or texture (exports, imports, clouds, paths and kernels). The algorithms are Astra's own. Related kinds share one, so a terrain looks similar to Hesiod's, not the same.
+- **Missing.** The welcome window, several graphs in one project, the 2D viewer, clouds and paths, and node documentation. The replica is dark only, because all captures are.

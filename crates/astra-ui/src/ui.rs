@@ -1013,9 +1013,15 @@ impl Ui {
     /// Ask each enclosing scroll container, innermost first, to reveal a
     /// laid-out widget. The new positions take effect on the next frame.
     pub fn scroll_into_view(&mut self, id: WidgetId) {
-        let Some(mut target) = self.rect(id).filter(|r| !r.is_empty()) else {
+        if let Some(rect) = self.rect(id) {
+            self.scroll_rect_into_view(id, rect);
+        }
+    }
+
+    pub(crate) fn scroll_rect_into_view(&mut self, id: WidgetId, mut target: Rect) {
+        if target.is_empty() {
             return;
-        };
+        }
         let mut parent = self.parent(id);
         while let Some(p) = parent {
             let Some(node) = self.node_mut(p) else { break };

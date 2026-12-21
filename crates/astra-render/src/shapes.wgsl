@@ -114,8 +114,21 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
         // A layer draw temporarily binds its RGBA view in the colour atlas slot.
         let uv = (in.pixel - in.shape.xy) / (in.shape.zw - in.shape.xy);
         let size = textureDimensions(color_atlas);
-        let texel = min(vec2<u32>(uv * vec2<f32>(size)), size - vec2<u32>(1u));
-        color = textureLoad(color_atlas, vec2<i32>(texel), 0);
+        if in.params.w > 0.5 {
+            // A bitmap keeps its own size, so blend the four texels around the pixel.
+            let last = vec2<i32>(size) - vec2<i32>(1);
+            let at = uv * vec2<f32>(size) - vec2<f32>(0.5);
+            let base = vec2<i32>(floor(at));
+            let part = at - floor(at);
+            let a = textureLoad(color_atlas, clamp(base, vec2<i32>(0), last), 0);
+            let b = textureLoad(color_atlas, clamp(base + vec2<i32>(1, 0), vec2<i32>(0), last), 0);
+            let c = textureLoad(color_atlas, clamp(base + vec2<i32>(0, 1), vec2<i32>(0), last), 0);
+            let d = textureLoad(color_atlas, clamp(base + vec2<i32>(1, 1), vec2<i32>(0), last), 0);
+            color = mix(mix(a, b, part.x), mix(c, d, part.x), part.y);
+        } else {
+            let texel = min(vec2<u32>(uv * vec2<f32>(size)), size - vec2<u32>(1u));
+            color = textureLoad(color_atlas, vec2<i32>(texel), 0);
+        }
     } else if kind > KIND_GRADIENT - 0.5 {
         // Normalise in the original shape, even when only part of the quad is visible.
         let uv = (in.pixel - in.shape.xy) / (in.shape.zw - in.shape.xy);
@@ -128,7 +141,9 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     } else if kind > KIND_GLYPH - 0.5 {
         // Glyph: quads sit on whole pixels, so each pixel maps to exactly one texel and no
         // filtering is needed. `shape.xy` is the offset from pixel to texel.
-        let texel = vec2<i32>(floor(in.pixel + in.shape.xy));
+        // Upward text runs along -y: its texel columns follow the pixel's distance up.
+        let along = select(in.pixel, vec2<f32>(-in.pixel.y, in.pixel.x), in.params.y > 0.5);
+        let texel = vec2<i32>(floor(along + in.shape.xy));
         if in.params.w > 0.5 {
             color = textureLoad(color_atlas, texel, 0) * in.fill.a;
         } else {

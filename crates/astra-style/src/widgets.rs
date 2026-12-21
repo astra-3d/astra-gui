@@ -176,6 +176,23 @@ impl FrameStyle {
         frame
     }
 
+    /// The frame of a button, filled with the accent colour while it is on.
+    #[must_use]
+    pub fn toggled(styles: &Styles, state: Interaction) -> Self {
+        let mut frame = Self::raised(styles, state);
+        if state.selected && !state.disabled {
+            let accent = styles.palette.anchors.accent;
+            frame.background = if state.pressed {
+                accent.mix(Color::BLACK, 0.14)
+            } else if state.hovered {
+                accent.mix(Color::WHITE, 0.10)
+            } else {
+                accent
+            };
+        }
+        frame
+    }
+
     /// The default control frame.
     #[must_use]
     pub fn control(styles: &Styles, state: Interaction) -> Self {
@@ -235,10 +252,12 @@ impl ButtonStyle {
     pub fn resolve(styles: &Styles, state: Interaction) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
         Self {
-            frame: FrameStyle::raised(styles, state),
+            frame: FrameStyle::toggled(styles, state),
             text: styles.theme.typography.body.clone(),
             text_color: if state.disabled {
                 p.text_disabled
+            } else if state.selected {
+                p.on_accent
             } else {
                 p.anchors.text
             },
@@ -315,6 +334,8 @@ pub struct SliderStyle {
     pub fill: Color,
     /// Corner radius of the fill.
     pub fill_radius: f32,
+    /// Width of the fill of any value above the minimum, at least.
+    pub min_fill: f32,
     /// A line at the fill's end, marking the value; transparent for none.
     pub marker: Color,
     /// Thickness of the marker.
@@ -371,6 +392,7 @@ impl SliderStyle {
                 ),
                 fill: p.field.mix(a.text_muted, tone),
                 fill_radius: m.fill_radius,
+                min_fill: 1.,
                 marker: if state.disabled {
                     p.text_disabled
                 } else {
@@ -423,6 +445,8 @@ impl SliderStyle {
             },
             fill,
             fill_radius: m.fill_radius,
+            // Measured: 0.001 of a wide range still fills 13 px.
+            min_fill: 13.,
             text: styles.theme.typography.body.clone(),
             label_color: text_color,
             value_color: text_color,
@@ -441,6 +465,8 @@ pub enum DropIndicator {
     Chevron,
     /// A bevelled button with a solid triangle.
     Button,
+    /// A solid triangle on a slightly darker cell.
+    Cell,
 }
 
 /// How a combo box looks.
@@ -452,6 +478,8 @@ pub struct ComboStyle {
     pub text: TextStyle,
     /// Value colour.
     pub text_color: Color,
+    /// Colour of what is shown while nothing is chosen.
+    pub placeholder_color: Color,
     /// Colour of the label at the left.
     pub label_color: Color,
     /// From the box's left edge to the value.
@@ -491,6 +519,7 @@ impl ComboStyle {
                 frame,
                 text: styles.theme.typography.body.clone(),
                 text_color,
+                placeholder_color: a.text_muted,
                 label_color: if state.disabled {
                     p.text_disabled
                 } else {
@@ -515,6 +544,7 @@ impl ComboStyle {
             frame,
             text: styles.theme.typography.body.clone(),
             text_color,
+            placeholder_color: p.anchors.text_muted,
             label_color: text_color,
             indicator: DropIndicator::Button,
             // Measured: the value's origin is 5 px into the box.
@@ -531,6 +561,31 @@ impl ComboStyle {
             button_dark: p.anchors.background,
             height: m.combo_height,
         }
+    }
+}
+
+impl ComboStyle {
+    /// For a box on top of a picture: it darkens what is behind it instead of covering
+    /// it, and is a little smaller.
+    #[must_use]
+    pub fn overlay(mut self, styles: &Styles) -> Self {
+        let base = styles.palette.anchors.text;
+        self.frame.background = Color::BLACK.with_alpha(0.14);
+        // Measured: the outline stays that of other boxes, and an empty box is still legible.
+        self.frame.border = styles.palette.anchors.border;
+        if self.text_color != base {
+            self.text_color = self.placeholder_color;
+            self.arrow = self.placeholder_color;
+        }
+        self.frame.highlight = Color::TRANSPARENT;
+        self.frame.shadow = Color::TRANSPARENT;
+        self.frame.radius = styles.theme.metrics.card_radius;
+        self.text = styles.theme.typography.small.clone();
+        self.height = styles.theme.metrics.combo_height;
+        self.indicator = DropIndicator::Cell;
+        self.button_width = 16.;
+        self.button_dark = Color::BLACK.with_alpha(0.12);
+        self
     }
 }
 
@@ -860,6 +915,11 @@ pub struct ScrollBarStyle {
     pub wheel_step: f32,
     /// Distance an arrow key scrolls.
     pub line_step: f32,
+    /// Draws the thumb as a raised frame instead of a filled pill: its light top and
+    /// left edge, then the inner and outer shade of its bottom and right edge.
+    pub frame: Option<[Color; 3]>,
+    /// Show buttons at both ends and keep the content clear of the bar.
+    pub buttons: bool,
 }
 
 impl ScrollBarStyle {
@@ -876,9 +936,24 @@ impl ScrollBarStyle {
         } else {
             p.anchors.border
         };
+        let reference = !styles.is_astra();
+        // Measured: the reference's 13 px bar has frames where other bars have fills.
+        let light = if state.pressed {
+            p.anchors.accent
+        } else if styles.theme.kind == ThemeKind::Dark {
+            Color::WHITE
+        } else {
+            p.anchors.text_muted
+        };
         Self {
-            width: 6.0,
-            inset: 2.0,
+            width: if reference { 13.0 } else { 6.0 },
+            inset: if reference { 0.0 } else { 2.0 },
+            frame: reference.then_some([
+                light,
+                p.anchors.surface.mix(light, 0.55),
+                p.anchors.surface.mix(light, 0.354),
+            ]),
+            buttons: reference,
             track: Color::TRANSPARENT,
             thumb,
             min_thumb: 20.0,
@@ -1030,8 +1105,8 @@ impl CardStyle {
             title: styles.theme.typography.title.clone(),
             title_color: p.text_strong,
             title_height: m.section_title_height,
-            // Measured: the title's baseline is 13 px above the card's top edge, 2 px in.
-            title_baseline_gap: 13.0,
+            // Measured: the title's baseline is 15 px above the card's top edge, 2 px in.
+            title_baseline_gap: 15.0,
             title_inset: 2.0,
         }
     }
@@ -1195,7 +1270,7 @@ mod tests {
         assert_eq!(s.frame.background.to_rgba8()[..3], [0x4B, 0x4B, 0x4B]);
         assert_eq!(s.frame.border.to_rgba8()[..3], [0x53, 0x53, 0x53]);
         assert_eq!(s.fill, styles.palette.anchors.accent);
-        assert_eq!((s.height, s.label_inset, s.value_inset), (25.0, 10.5, 10.0));
+        assert_eq!((s.height, s.label_inset, s.value_inset), (22.0, 10.5, 10.0));
     }
 
     #[test]

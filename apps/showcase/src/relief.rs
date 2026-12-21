@@ -1,6 +1,6 @@
 //! The application owns the camera, terrain model and GPU pipeline.
 #[path = "relief_gpu.rs"]
-mod gpu;
+pub(crate) mod gpu;
 
 use crate::terrain::{SUMMIT, Shape};
 use astra::{

@@ -2,9 +2,8 @@
 //!
 //! Four views. The chat demo streams local replies. The studio, a small terrain tool in Astra's own look, whose inspector
 //! reshapes the map as it is used. The gallery, every standard widget in its states. And
-//! the replica, the Hesiod-parity demo described in `docs/hesiod-gui-reference.md`: its
-//! property panel is built from Astra widgets in the reference look, and the rest is
-//! still a painted mock-up until its widgets exist.
+//! the replica, a working copy of Hesiod's window built from Astra's widgets in the
+//! reference look, described in `docs/hesiod-gui-reference.md`.
 //!
 //! ```text
 //! showcase                                   open a window
@@ -19,7 +18,7 @@
 //! --chat                                     show the chat demo instead
 //! --gallery                                  show the widget gallery instead
 //! --replica                                  show the Hesiod replica instead
-//! --light                                    use the light theme
+//! --light                                    use the light theme (the replica is always dark)
 //! ```
 //!
 //! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
@@ -27,7 +26,7 @@
 mod chat;
 mod gallery;
 mod relief;
-mod shell;
+mod replica;
 mod studio;
 mod terrain;
 
@@ -60,11 +59,9 @@ impl View {
     /// The selected view's palette and typography.
     fn theme(self, light: bool) -> Theme {
         match (self, light) {
-            (View::Replica, false) => {
+            // The captures it is measured against are all dark.
+            (View::Replica, _) => {
                 Theme::reference_dark().with_font_family(FontFamily::named("Noto Sans"))
-            }
-            (View::Replica, true) => {
-                Theme::reference_light().with_font_family(FontFamily::named("Noto Sans"))
             }
             (View::Chat, _) => chat::theme(light),
             (_, false) => Theme::dark(),
@@ -90,19 +87,20 @@ impl View {
         self == View::Replica
     }
 
-    fn root(self, light: bool) -> astra::ui::Element {
+    /// `patient` waits for slow content instead of filling it in later.
+    fn root(self, light: bool, patient: bool) -> astra::ui::Element {
         match self {
             View::Studio => studio::root(&self.theme(light)),
             View::Chat => chat::root(),
             View::Gallery => gallery::root(light),
-            View::Replica => shell::Shell::new(&mut bundled_fonts()).into_root(),
+            View::Replica => replica::root(patient),
         }
     }
 
     /// The clear colour behind the interface.
     fn background(self, light: bool) -> Color {
         let anchors = self.theme(light).anchors;
-        if self == View::Replica && !light {
+        if self == View::Replica {
             anchors.surface
         } else {
             anchors.background
@@ -267,8 +265,12 @@ fn windowed(args: &Args) -> Result<(), String> {
         exit_after: idle.map(std::time::Duration::from_secs_f64),
         theme: view.theme(light),
     };
-    let report = astra::run_ui(options, move || view.fonts(), move || view.root(light))
-        .map_err(|e| e.to_string())?;
+    let report = astra::run_ui(
+        options,
+        move || view.fonts(),
+        move || view.root(light, false),
+    )
+    .map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
     println!(
         "frames presented: {}, input events: {}",
@@ -290,7 +292,7 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
     let mut ui = Ui::with_theme(
         args.view.fonts(),
         args.view.theme(args.light),
-        args.view.root(args.light),
+        args.view.root(args.light, true),
     );
     ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
     // The title bar as it is on Windows and Linux, which leave the buttons to it.
@@ -380,7 +382,7 @@ mod tests {
     fn every_control_has_a_name() {
         let mut unnamed = Vec::new();
         for view in [View::Studio, View::Chat, View::Gallery, View::Replica] {
-            let mut ui = Ui::with_theme(view.fonts(), view.theme(false), view.root(false));
+            let mut ui = Ui::with_theme(view.fonts(), view.theme(false), view.root(false, true));
             ui.set_size(Size::new(1440.0, 860.0));
             ui.frame(std::time::Duration::ZERO);
             check(&ui, view, "", &mut unnamed);

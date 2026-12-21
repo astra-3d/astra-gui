@@ -1,15 +1,16 @@
 //! The widget gallery: every standard widget in its states, side by side, built only from
 //! Astra's public API. The application owns the values; the widgets edit them.
 
-use astra::Insets;
 use astra::layout::{Align, Axis};
 use astra::reactive::{memo, signal};
 use astra::style::TextRole;
 use astra::ui::Element;
 use astra::widgets::{
-    Button, CheckBox, ComboBox, Flex, Icon, IconButton, Label, NavItem, Panel, PanelKind,
-    ScrollArea, Section, Slider, Tabs, TextField, TitleBar, Toggle, Tooltip,
+    Button, CheckBox, ComboBox, Flex, Icon, IconButton, Label, NavItem, NumberField, Panel,
+    PanelKind, ScrollArea, Section, Slider, Tabs, TextField, TitleBar, Toggle, Tooltip, TreeItem,
+    TreeView,
 };
+use astra::{Color, Insets};
 
 const MIX: [&str; 4] = ["Replace", "Add", "Max", "Min"];
 
@@ -24,7 +25,7 @@ pub fn root(light: bool) -> Element {
     let columns = Flex::row().spacing(16.0).with([
         column(vec![buttons(), checks(), toggles(), icons()]),
         column(vec![combos(), sliders(), fields(), navigation()]),
-        column(vec![activity(), scrolling()]),
+        column(vec![activity(), library(), scrolling()]),
     ]);
     Element::new(Panel::new(PanelKind::Base)).child(
         Flex::column().with([
@@ -189,6 +190,51 @@ fn activity() -> Element {
             .placeholder("Additional instructions")
             .loading(loading)
             .disabled(disabled)
+            .into(),
+    ])
+}
+
+/// A foldable tree that a text field filters, and the denser variants of other controls.
+fn library() -> Element {
+    let filter = signal(String::new());
+    let chosen = signal(usize::MAX);
+    let snap = signal(true);
+    let group = |name: &str, color, leaves: &[&str]| {
+        TreeItem::branch(name, leaves.iter().map(|n| TreeItem::leaf(*n)).collect()).tint(color)
+    };
+    let items = std::rc::Rc::new(vec![
+        group(
+            "Noise",
+            Color::from_hex(0x2F9E8F),
+            &["Smooth", "Ridged", "Cells"],
+        ),
+        group("Erosion", Color::from_hex(0xC8642C), &["Water", "Wind"]),
+        group("Export", Color::from_hex(0x7D7D88), &["Image", "Mesh"]),
+    ]);
+    let folded = signal(std::collections::BTreeSet::from([vec![2]]));
+    Section::new("Tree and dense controls").with([
+        TextField::new(filter)
+            .placeholder("Filter the tree…")
+            .into(),
+        TreeView::new(items, folded)
+            .named("Nodes")
+            .filter(filter)
+            .into(),
+        NumberField::new("Seed", signal(3.), 0.0..=99.)
+            .precision(0)
+            .step(1.)
+            .steppers()
+            .into(),
+        Slider::new("Angle", signal(45.), 0.0..=360.)
+            .precision(0)
+            .unit("°")
+            .into(),
+        ComboBox::new(["Height", "Water"], chosen)
+            .named("Layer")
+            .placeholder("Choose a layer…")
+            .into(),
+        Button::new("Snap to grid", move || snap.update(|s| *s = !*s))
+            .selected(snap)
             .into(),
     ])
 }

@@ -277,3 +277,29 @@ fn emoji_keep_their_colours_and_share_one_draw_with_text() {
     assert_eq!(stats.glyphs_rasterized, 0);
     assert_eq!(image.pixels, again.pixels);
 }
+
+#[test]
+fn upward_text_is_the_same_text_turned_a_quarter_left() {
+    let mut fonts = fonts();
+    let text = label(&mut fonts, "graph", 12.0);
+    let (w, h) = (48u32, 24u32);
+    let mut flat = DisplayList::new();
+    flat.text(Point::new(4.0, 3.0), &text, TEXT);
+    let mut turned = DisplayList::new();
+    turned.text_upward(Point::new(3.0, w as f32 - 4.0), &text, TEXT);
+    let (Some(flat), Some(turned)) = (
+        render("upward-flat", &flat, (w, h), 1.0),
+        render("upward-turned", &turned, (h, w), 1.0),
+    ) else {
+        return;
+    };
+    let mut inked = 0;
+    for y in 0..h {
+        for x in 0..w {
+            let pixel = flat.pixel(x, y);
+            assert_eq!(pixel, turned.pixel(y, w - 1 - x), "at {x},{y}");
+            inked += usize::from(pixel[0] > 128);
+        }
+    }
+    assert!(inked > 20, "the text was drawn");
+}

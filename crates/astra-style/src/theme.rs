@@ -138,10 +138,10 @@ impl Metrics {
             control_radius: 2.0,
             fill_radius: 1.0,
             card_radius: 3.0,
-            // Measured: slider rows 25, push buttons 27, combo boxes 29.
-            control_height: 25.0,
-            button_height: 27.0,
-            combo_height: 29.0,
+            // Measured: slider rows 22, push buttons 24, combo boxes 26.
+            control_height: 22.0,
+            button_height: 24.0,
+            combo_height: 26.0,
             control_padding: 10.0,
             row_spacing: 4.0,
             // Measured: rows start 13 px in from the left edge and end 12 px before the

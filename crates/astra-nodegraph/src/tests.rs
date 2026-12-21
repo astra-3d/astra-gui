@@ -428,3 +428,82 @@ fn nested_picker_searches_every_category_and_escape_returns_to_parent() {
     assert_eq!(edits.get(), vec![Edit::Add(2, Point::new(300., 150.))]);
     assert!(u.layers().is_empty());
 }
+
+/// In the reference look a card has a row per port: inputs first, then outputs.
+#[test]
+fn listed_ports_connect_on_their_own_rows() {
+    let theme = astra_style::Theme::reference_dark();
+    let style = astra_style::GraphStyle::resolve(&astra_style::Styles::new(theme.clone()));
+    let rows = style.rows.clone().unwrap();
+    let size = rows.size(style.header, 3, true);
+    let node = |id: u64, x: f32| Node {
+        id,
+        rect: Rect::from_xywh(x, 40., size.width, size.height),
+        title: format!("Node {id}"),
+        category: "Land".into(),
+        inputs: vec![
+            Port::named("Height", "input"),
+            Port::named("Height", "mask"),
+        ],
+        outputs: vec![Port::named("Height", "output")],
+    };
+    let graph = signal(Rc::new(
+        Graph::new(vec![node(0, 20.), node(1, 300.)], vec![]).unwrap(),
+    ));
+    let edits = signal(vec![]);
+    let view = signal(None);
+    let painted = signal(0);
+    let editor = GraphEditor::new(
+        graph,
+        signal(Some(Camera::new(Point::new(300., 150.), 1.))),
+        signal(Selection::new()),
+        move |_, _, r| {
+            assert!((r.width() - r.height()).abs() < 0.01, "a square picture");
+            painted.update(|n| *n += 1);
+        },
+        move |edit| edits.update(|v| v.push(edit)),
+    )
+    .colors(|name| (name == "Height").then_some(astra_core::Color::WHITE))
+    .pinned(signal(Some(1)))
+    .view(view);
+    let mut u = Ui::with_theme(FontSystem::without_system_fonts(), theme, editor);
+    u.set_size(Size::new(600., 300.));
+    u.frame(Duration::ZERO);
+    assert!(painted.get() >= 2);
+    let (rect, camera) = view.get().unwrap();
+    assert_eq!(camera.world(rect, Point::new(300., 150.)), camera.center);
+
+    let y = |row: f32| 40. + style.header + rows.first + row * rows.pitch;
+    point(&mut u, 20. + size.width, y(2.));
+    button(&mut u, PointerButton::Primary, true);
+    point(&mut u, 300., y(1.));
+    u.frame(Duration::ZERO);
+    button(&mut u, PointerButton::Primary, false);
+    let expected = Link {
+        from: Socket { node: 0, port: 0 },
+        to: Socket { node: 1, port: 1 },
+    };
+    assert_eq!(edits.get(), [Edit::Connect(expected)]);
+}
+
+#[test]
+fn reserved_sides_stay_clear_when_the_view_fits_the_content() {
+    let left = |reserved: f32| {
+        let view = signal(None);
+        let editor = GraphEditor::new(
+            signal(Rc::new(Graph::new(nodes(), vec![]).unwrap())),
+            signal(None),
+            signal(Selection::new()),
+            |_, _, _| {},
+            |_| {},
+        )
+        .view(view)
+        .reserve_sides(reserved);
+        let mut u = Ui::new(FontSystem::without_system_fonts(), editor);
+        u.set_size(Size::new(400., 300.));
+        u.frame(Duration::ZERO);
+        let (rect, camera): (Rect, Camera) = view.get().unwrap();
+        camera.project(rect, nodes()[0].rect.min).x
+    };
+    assert!(left(100.) >= 100. && left(100.) > left(0.));
+}

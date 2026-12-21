@@ -80,6 +80,12 @@ The bottom panel edits a live terrain graph. The last Contour map node drives th
 | Undo or redo | **Cmd/Ctrl+Z**, **Cmd/Ctrl+Shift+Z** |
 | Cancel a gesture | **Escape** |
 
+## The Hesiod replica
+
+![The replica: node library, 3D terrain, node graph and layer panel](docs/images/replica.png)
+
+A working node editor with the look of Hesiod, built only from Astra's public API: 246 node kinds, undo, project files, background evaluation and a 3D viewer. The terrain algorithms are Astra's own. What works and what is missing is listed in the [reference document](docs/hesiod-gui-reference.md#the-working-replica).
+
 ## Layout
 
 | Path | Contents |
@@ -100,7 +106,7 @@ Requires a stable Rust toolchain; `rust-toolchain.toml` selects it.
 cargo run --release -p showcase                         # open the studio in the default theme
 cargo run -p showcase -- --chat                         # offline chat with streaming Markdown replies
 cargo run -p showcase -- --gallery                      # controls, documents and shell widgets
-cargo run -p showcase -- --replica                      # the Hesiod replica
+cargo run --release -p showcase -- --replica            # the working Hesiod replica
 cargo run -p showcase -- --screenshot out.png           # render it offscreen to a PNG
 cargo run -p showcase -- --idle 10                      # count frames drawn while idle
 cargo run -p parity -- reference.png out.png --diff d.png

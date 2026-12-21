@@ -373,7 +373,12 @@ impl SearchPalette {
             surface: Surface::Palette,
             area: Rect::ZERO,
         };
-        cx.open_layer(Element::new(modal).child(Section::new(title.to_owned()).with([search])));
+        // The reference's cards are outlines; over other content they need a surface.
+        let card = match cx.styles().theme.look {
+            astra_style::Look::Reference => Section::dialog(title),
+            astra_style::Look::Astra => Section::new(title.to_owned()),
+        };
+        cx.open_layer(Element::new(modal).child(card.with([search])));
     }
     fn filter(&mut self) {
         let query = self.query.get().to_lowercase();
@@ -604,10 +609,10 @@ impl Widget for SearchPalette {
                 let hint = if tree.path.is_empty() || searching {
                     "Esc close"
                 } else {
-                    "← back"
+                    "Left back"
                 };
                 let text = format!(
-                    "{} {}    ·    ↑ ↓ navigate    ·    Enter select    ·    {hint}",
+                    "{} {}    ·    Up/Down move    ·    Enter select    ·    {hint}",
                     self.results.len(),
                     if self.results.len() == 1 {
                         "result"

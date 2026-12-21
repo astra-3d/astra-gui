@@ -79,7 +79,7 @@ fn slider_pressing_and_dragging_set_the_value() {
     let value = signal(0.0);
     let mut ui = ui([Slider::new("Strength", value, 0.0..=10.0).into()]);
     let rect = ui.rect(child(&ui, 0)).unwrap();
-    assert_eq!(rect, Rect::from_xywh(10.0, 10.0, 280.0, 25.0));
+    assert_eq!(rect, Rect::from_xywh(10.0, 10.0, 280.0, 22.0));
     // The track runs inside the 1 px outline: x 11 to 289.
     press(&mut ui, Point::new(11.0 + 278.0 * 0.25, 20.0));
     assert!((value.get() - 2.5).abs() < 1e-9, "{}", value.get());
@@ -202,7 +202,7 @@ fn slider_fill_sits_inside_the_outline() {
             _ => None,
         })
         .collect();
-    assert_eq!(fills, [Rect::from_xywh(11.0, 11.0, 139.0, 23.0)]);
+    assert_eq!(fills, [Rect::from_xywh(11.0, 11.0, 139.0, 20.0)]);
 }
 
 // ---- Button and check box -----------------------------------------------------------
@@ -260,12 +260,12 @@ fn sections_place_rows_like_the_reference() {
         .map(|&r| ui.rect(r).unwrap())
         .collect();
     // Title band 38, then the card: rows 13 in from the left, 12 from the right, 5 below
-    // the card's top edge and 5 above its bottom edge, repeating every 29.
-    assert_eq!(rows[0], Rect::from_xywh(13.0, 43.0, 312.0, 25.0));
-    assert_eq!(rows[1].min.y - rows[0].min.y, 29.0);
+    // the card's top edge and 5 above its bottom edge, repeating every 26.
+    assert_eq!(rows[0], Rect::from_xywh(13.0, 43.0, 312.0, 22.0));
+    assert_eq!(rows[1].min.y - rows[0].min.y, 26.0);
     assert_eq!(
         ui.rect(section).unwrap().height(),
-        38.0 + 5.0 + 3.0 * 25.0 + 2.0 * 4.0 + 5.0
+        38.0 + 5.0 + 3.0 * 22.0 + 2.0 * 4.0 + 5.0
     );
 }
 
@@ -318,8 +318,8 @@ fn widgets_report_sensible_sizes_when_squeezed() {
     for width in [0.0, 30.0, 2000.0] {
         ui.set_size(Size::new(width, 200.0));
         ui.frame(Duration::ZERO);
-        // Slider rows are 25 tall, push buttons 27, whatever the width.
-        for (i, height) in [(0, 25.0), (1, 27.0)] {
+        // Slider rows are 22 tall, push buttons 24, whatever the width.
+        for (i, height) in [(0, 22.0), (1, 24.0)] {
             let r = ui.rect(child(&ui, i)).unwrap();
             assert!(r.width() >= 0.0 && r.height() == height, "{width}: {r:?}");
         }
@@ -560,8 +560,8 @@ fn toggle_thumb_slides_and_then_stops_asking_for_frames() {
 
 // ---- Scroll area --------------------------------------------------------------------
 
-/// A scroll area over `rows` buttons, 27 tall and 4 apart, in the 300 × 200 window: the
-/// area is 280 × 180 at (10, 10).
+/// A scroll area over `rows` buttons, 24 tall and 4 apart, in the 300 × 200 window: the
+/// area is 280 × 180 at (10, 10) and its bar takes 13 of the width.
 fn scroll_ui(rows: usize, offset: astra_reactive::Signal<f32>, clicks: Rc<Cell<usize>>) -> Ui {
     let buttons = (0..rows).map(|i| {
         let clicks = clicks.clone();
@@ -604,10 +604,10 @@ fn scroll_area_places_content_at_the_offset_and_clamps_it() {
         Rect::from_xywh(10.0, 10.0, 280.0, 180.0)
     );
     let content = ui.children(area)[0];
-    // 20 rows of 27 with 19 gaps of 4: 616 tall.
+    // 20 rows of 24 with 19 gaps of 4: 556 tall, beside the bar.
     assert_eq!(
         ui.rect(content).unwrap(),
-        Rect::from_xywh(10.0, 10.0, 280.0, 616.0)
+        Rect::from_xywh(10.0, 10.0, 267.0, 556.0)
     );
     offset.set(100.0);
     ui.frame(Duration::ZERO);
@@ -631,14 +631,14 @@ fn scroll_area_wheel_eases_trackpad_follows_and_ends_pass_on() {
     );
     assert_eq!(offset.get(), 0.0);
     assert!(!ui.is_animating(), "nothing to ease toward");
-    // One notch down: three lines of 20 px, eased over several frames, then idle.
+    // One notch down: three lines of 17 px, eased over several frames, then idle.
     scroll(
         &mut ui,
         inside,
         astra_core::ScrollDelta::Lines { x: 0.0, y: -1.0 },
     );
     let frames = settle(&mut ui);
-    assert_eq!(offset.get(), 60.0);
+    assert_eq!(offset.get(), 51.0);
     assert!(frames >= 4, "eased, not a jump: {frames} frames");
     // A trackpad moves by its exact distance at once.
     scroll(
@@ -646,14 +646,14 @@ fn scroll_area_wheel_eases_trackpad_follows_and_ends_pass_on() {
         inside,
         astra_core::ScrollDelta::Pixels { x: 0.0, y: -15.5 },
     );
-    assert_eq!(offset.get(), 75.5);
-    // Past the end it clamps: 616 - 180 = 436.
+    assert_eq!(offset.get(), 66.5);
+    // Past the end it clamps: 556 - 180 = 376.
     scroll(
         &mut ui,
         inside,
         astra_core::ScrollDelta::Pixels { x: 0.0, y: -1000.0 },
     );
-    assert_eq!(offset.get(), 436.0);
+    assert_eq!(offset.get(), 376.0);
 }
 
 #[test]
@@ -661,14 +661,14 @@ fn scroll_area_paints_and_hits_only_what_is_visible() {
     let offset = signal(0.0f32);
     let clicks = Rc::new(Cell::new(0));
     let mut ui = scroll_ui(1000, offset, clicks.clone());
-    // 1,000 rows, but only the six that reach into the 180 px area were painted.
+    // 1,000 rows, but only the seven that reach into the 180 px area were painted.
     let content = ui.children(child(&ui, 0))[0];
     let painted = ui
         .children(content)
         .iter()
         .filter(|&&row| ui.rect(row).unwrap().max.y > 10.0 && ui.rect(row).unwrap().min.y < 190.0)
         .count();
-    assert_eq!(painted, 6);
+    assert_eq!(painted, 7);
     let texts = |ui: &Ui| {
         ui.display_list()
             .commands()
@@ -676,12 +676,12 @@ fn scroll_area_paints_and_hits_only_what_is_visible() {
             .filter(|c| matches!(c, astra_render::Command::Text { .. }))
             .count()
     };
-    assert_eq!(texts(&ui), 6);
+    assert_eq!(texts(&ui), 7);
     // Scrolling paints the rows that come into view, and only them.
-    offset.set(31.0 * 500.0);
+    offset.set(28.0 * 500.0);
     let (_, stats) = ui.frame(Duration::ZERO);
     assert!(stats.painted < 20, "painted {}", stats.painted);
-    assert_eq!(texts(&ui), 6);
+    assert_eq!(texts(&ui), 7);
     // Row 0 is now far above the area: its old place is outside, so nothing gets it.
     press(&mut ui, Point::new(150.0, 5.0));
     release(&mut ui, Point::new(150.0, 5.0));
@@ -698,20 +698,20 @@ fn scroll_bar_drags_pages_and_keys_scroll_from_a_focused_child() {
     let mut ui = scroll_ui(20, offset, Rc::default());
     let area = child(&ui, 0);
     let bar = ui.children(area)[1];
-    // 6 wide, 2 in from the right and top edges.
+    // 13 wide, along the right edge.
     assert_eq!(
         ui.rect(bar).unwrap(),
-        Rect::from_xywh(282.0, 12.0, 6.0, 176.0)
+        Rect::from_xywh(277.0, 10.0, 13.0, 180.0)
     );
-    // Thumb: 176 * 180 / 616 = 51.4, rounded to 51, at the top. Drag it down by the
-    // whole travel of 125 px: the end.
+    // Thumb: 180 * 180 / 556 = 58.3, rounded to 58, at the top. Drag it down by the
+    // whole travel of 122 px: the end.
     press(&mut ui, Point::new(285.0, 30.0));
-    ui.handle_input(InputEvent::PointerMove(Point::new(285.0, 30.0 + 125.0)));
-    assert_eq!(offset.get(), 436.0);
+    ui.handle_input(InputEvent::PointerMove(Point::new(285.0, 30.0 + 122.0)));
+    assert_eq!(offset.get(), 376.0);
     // Escape during a drag puts the offset back.
     key(&mut ui, NamedKey::Escape);
     assert_eq!(offset.get(), 0.0);
-    release(&mut ui, Point::new(285.0, 155.0));
+    release(&mut ui, Point::new(285.0, 152.0));
     // Pressing below the thumb moves one viewport.
     press(&mut ui, Point::new(285.0, 150.0));
     release(&mut ui, Point::new(285.0, 150.0));
@@ -722,9 +722,9 @@ fn scroll_bar_drags_pages_and_keys_scroll_from_a_focused_child() {
     key(&mut ui, NamedKey::Home);
     assert_eq!(offset.get(), 0.0);
     key(&mut ui, NamedKey::PageDown);
-    assert_eq!(offset.get(), 160.0);
+    assert_eq!(offset.get(), 163.0);
     key(&mut ui, NamedKey::End);
-    assert_eq!(offset.get(), 436.0);
+    assert_eq!(offset.get(), 376.0);
 }
 
 // ---- Tooltip ------------------------------------------------------------------------
@@ -1438,7 +1438,7 @@ fn keyboard_focus_reveals_the_nearest_edge_and_wraps_back() {
         u.frame(Duration::ZERO);
         let row = u.rect(u.focus().unwrap()).unwrap();
         assert_eq!(row.intersect(viewport), row, "row {i}");
-        assert_eq!(offset.get(), (i as f32 * 31. + 27. - 180.).max(0.));
+        assert_eq!(offset.get(), (i as f32 * 28. + 24. - 180.).max(0.));
     }
     key(&mut u, NamedKey::Tab);
     u.frame(Duration::ZERO);
@@ -1587,8 +1587,8 @@ fn horizontal_area_scrolls_drags_and_reveals_focus() {
     let area = child(&u, 0);
     let content = u.children(area)[0];
     let bar = u.rect(u.children(area)[1]).unwrap();
-    assert_eq!(bar.height(), 6.);
-    assert_eq!(bar.width(), 276.);
+    assert_eq!(bar.height(), 13.);
+    assert_eq!(bar.width(), 280.);
     let pos = Point::new(bar.x() + 3., bar.center().y);
     press(&mut u, pos);
     u.handle_input(InputEvent::PointerMove(bar.center()));
@@ -1609,7 +1609,7 @@ fn horizontal_area_scrolls_drags_and_reveals_focus() {
     assert!(u.rect(last).unwrap().max.x <= u.rect(area).unwrap().max.x + 0.5);
     let end = offset.get();
     key(&mut u, NamedKey::ArrowLeft);
-    assert_eq!(offset.get(), end - 20.);
+    assert_eq!(offset.get(), end - 17.);
     key(&mut u, NamedKey::Home);
     assert_eq!(offset.get(), 0.);
 }
@@ -1755,7 +1755,7 @@ fn long_combo_limits_popup_height_and_drags_to_the_last_row() {
     u.frame(Duration::ZERO);
     let rect = u.rect(u.children(u.layers()[0])[0]).unwrap();
     assert!(rect.y() > anchor.max.y);
-    assert_eq!(rect.height(), 8. * 22. + 8.);
+    assert_eq!(rect.height(), 8. * 19. + 8.);
     let x = rect.max.x - 7.;
     press(&mut u, Point::new(x, rect.min.y + 10.));
     release(&mut u, Point::new(x, rect.max.y - 8.));

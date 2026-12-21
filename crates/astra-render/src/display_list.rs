@@ -110,6 +110,9 @@ pub enum Command {
         layout: Arc<TextLayout>,
         /// Text colour.
         color: Color,
+        /// Turned a quarter left, to read from bottom to top. `origin` is then where the
+        /// layout's top-left corner lands: the bottom-left of the turned box.
+        upward: bool,
     },
 }
 
@@ -186,13 +189,15 @@ impl PartialEq for Command {
                     origin,
                     layout,
                     color,
+                    upward,
                 },
                 Text {
                     origin: o2,
                     layout: l2,
                     color: c2,
+                    upward: u2,
                 },
-            ) => origin == o2 && Arc::ptr_eq(layout, l2) && color == c2,
+            ) => origin == o2 && Arc::ptr_eq(layout, l2) && color == c2 && upward == u2,
             _ => false,
         }
     }
@@ -403,6 +408,19 @@ impl DisplayList {
             origin,
             layout: Arc::clone(layout),
             color,
+            upward: false,
+        });
+    }
+
+    /// Records text that reads from bottom to top, as on a vertical tab. `origin` is the
+    /// bottom-left corner of the turned box, which is `size().height` wide and
+    /// `size().width` tall.
+    pub fn text_upward(&mut self, origin: Point, layout: &Arc<TextLayout>, color: Color) {
+        self.commands.push(Command::Text {
+            origin,
+            layout: Arc::clone(layout),
+            color,
+            upward: true,
         });
     }
 

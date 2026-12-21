@@ -59,6 +59,7 @@ pub struct Renderer {
 #[derive(Debug)]
 struct LayerSlot {
     size: (u32, u32),
+    texture: wgpu::Texture,
     view: wgpu::TextureView,
     group: wgpu::BindGroup,
     content: Option<GpuLayer>,
@@ -315,8 +316,13 @@ impl Renderer {
         let mut count = 0;
         for (i, (index, layer)) in self.prepared.layers.iter().enumerate() {
             let [x, y, right, bottom] = self.prepared.instances[*index as usize].shape;
-            let width = ((right - x) as u32).clamp(1, max);
-            let height = ((bottom - y) as u32).clamp(1, max);
+            let (width, height) = layer
+                .pixel_size()
+                .filter(|&(w, h)| w <= max && h <= max)
+                .unwrap_or((
+                    ((right - x) as u32).clamp(1, max),
+                    ((bottom - y) as u32).clamp(1, max),
+                ));
             if self.layers.get(i).is_none_or(|s| s.size != (width, height)) {
                 let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
                     label: Some("astra GPU layer"),
@@ -330,7 +336,8 @@ impl Renderer {
                     dimension: wgpu::TextureDimension::D2,
                     format: GpuFrame::FORMAT,
                     usage: wgpu::TextureUsages::TEXTURE_BINDING
-                        | wgpu::TextureUsages::RENDER_ATTACHMENT,
+                        | wgpu::TextureUsages::RENDER_ATTACHMENT
+                        | wgpu::TextureUsages::COPY_DST,
                     view_formats: &[],
                     texture_binding_view_dimension: None,
                 });
@@ -344,6 +351,7 @@ impl Renderer {
                 );
                 let slot = LayerSlot {
                     size: (width, height),
+                    texture,
                     view,
                     group,
                     content: None,
@@ -356,7 +364,7 @@ impl Renderer {
             }
             let slot = &mut self.layers[i];
             if slot.content.as_ref() != Some(layer) {
-                layer.draw(GpuFrame {
+                let frame = GpuFrame {
                     gpu,
                     encoder,
                     target: RenderTarget {
@@ -364,7 +372,8 @@ impl Renderer {
                         width,
                         height,
                     },
-                });
+                };
+                layer.draw(frame, &slot.texture);
                 slot.content = Some(layer.clone());
                 count += 1;
             }

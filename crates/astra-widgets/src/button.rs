@@ -24,6 +24,7 @@ pub struct Button {
     text: Prop<String>,
     disabled: Prop<bool>,
     loading: Prop<bool>,
+    selected: Option<Prop<bool>>,
     on_click: Box<dyn FnMut(&mut EventCx<'_>)>,
     primary: bool,
     shape: Shape,
@@ -48,6 +49,7 @@ impl Button {
             text: text.into(),
             disabled: Prop::Fixed(false),
             loading: false.into(),
+            selected: None,
             on_click: Box::new(on_click),
             primary: false,
             shape: Shape::Standard,
@@ -62,6 +64,14 @@ impl Button {
     #[must_use]
     pub fn primary(mut self) -> Self {
         self.primary = true;
+        self
+    }
+
+    /// Makes the button show whether something is on: it fills with the accent colour
+    /// while `selected` is true.
+    #[must_use]
+    pub fn selected(mut self, selected: impl Into<Prop<bool>>) -> Self {
+        self.selected = Some(selected.into());
         self
     }
 
@@ -144,7 +154,8 @@ impl Widget for Button {
 
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let loading = self.loading.get();
-        let mut state = interaction(cx, self.disabled.get(), false);
+        let selected = self.selected.as_ref().is_some_and(Prop::get);
+        let mut state = interaction(cx, self.disabled.get(), selected);
         if state.disabled || loading {
             self.cancelled = true;
             if cx.has_focus() {
@@ -233,6 +244,7 @@ impl Widget for Button {
         AccessState {
             disabled: self.disabled.get_untracked(),
             busy: self.loading.get_untracked(),
+            toggled: self.selected.as_ref().map(Prop::get_untracked),
             ..AccessState::default()
         }
     }

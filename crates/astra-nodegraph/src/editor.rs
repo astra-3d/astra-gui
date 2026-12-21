@@ -10,7 +10,10 @@ use astra_ui::{
     Role, Widget,
 };
 use astra_widgets::{Dialog, Flex, Icon, IconButton, Prop, SearchPalette, TextCache, Tooltip};
-use std::{cell::Cell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pin {
@@ -32,7 +35,16 @@ impl Pin {
             to: target.socket,
         })
     }
-    fn position(self, n: &Node, r: Rect, header: f32) -> Point {
+    /// Centre of the port, for a card shown at `r` and zoom `z`.
+    fn position(self, n: &Node, r: Rect, z: f32, s: &GraphStyle) -> Point {
+        let header = s.header * z;
+        if let Some(rows) = &s.rows {
+            let row = self.socket.port + if self.input { 0 } else { n.inputs.len() };
+            return Point::new(
+                if self.input { r.x() } else { r.max.x },
+                r.y() + header + (rows.first + row as f32 * rows.pitch) * z,
+            );
+        }
         let count = if self.input {
             n.inputs.len()
         } else {
@@ -61,13 +73,13 @@ impl Pin {
             })
         })
     }
-    fn color(self, node: &Node) -> Color {
+    fn port(self, node: &Node) -> &crate::Port {
         let ports = if self.input {
             &node.inputs
         } else {
             &node.outputs
         };
-        name_color(&ports[self.socket.port].kind)
+        &ports[self.socket.port]
     }
 }
 #[derive(Clone, Copy, Default)]
@@ -80,15 +92,69 @@ struct Wiring {
 }
 type Preview = Box<dyn FnMut(&mut DisplayList, &Node, Rect)>;
 type Handler = Rc<dyn Fn(Edit)>;
+type Colors = Rc<dyn Fn(&str) -> Option<Color>>;
 
 struct Renderer {
     labels: Vec<TextCache>,
+    ports: Vec<PortLabels>,
     captions: Vec<TextCache>,
     wires: Vec<usize>,
     preview: Preview,
     wiring: Rc<Cell<Wiring>>,
-    straight: Signal<bool>,
+    straight: Rc<Cell<Signal<bool>>>,
+    colors: Rc<RefCell<Option<Colors>>>,
+    pinned: Rc<Cell<Option<Signal<Option<u64>>>>>,
 }
+/// The title and port names of one card.
+type PortLabels = (TextCache, Vec<TextCache>);
+
+fn rows_label(rows: &astra_style::PortRows, z: f32) -> astra_core::TextStyle {
+    let mut style = rows.label.clone();
+    style.size *= z;
+    style
+}
+
+/// A dashed outline with solid corners.
+fn dashed(list: &mut DisplayList, r: Rect, radius: f32, dash: [f32; 2], width: f32, color: Color) {
+    let k = radius * 0.448;
+    let r = r.inflate(-width / 2., -width / 2.);
+    for (x, y, sx, sy) in [
+        (r.x(), r.y(), 1., 1.),
+        (r.max.x, r.y(), -1., 1.),
+        (r.x(), r.max.y, 1., -1.),
+        (r.max.x, r.max.y, -1., -1.),
+    ] {
+        list.cubic(
+            Point::new(x, y + sy * radius),
+            Point::new(x, y + sy * k),
+            Point::new(x + sx * k, y),
+            Point::new(x + sx * radius, y),
+            width,
+            color,
+        );
+    }
+    let step = dash[0] + dash[1];
+    let mut edge = |length: f32, bar: &dyn Fn(f32, f32) -> Rect| {
+        let count = (length / step).floor().max(1.);
+        let scale = length / count;
+        for i in 0..count as usize {
+            let from = i as f32 * scale + dash[1] / 2.;
+            list.fill_rect(bar(from, from + scale - dash[1]), color);
+        }
+    };
+    let h = width / 2.;
+    for y in [r.y(), r.max.y] {
+        edge(r.width() - 2. * radius, &|a, b| {
+            Rect::new(r.x() + radius + a, y - h, r.x() + radius + b, y + h)
+        });
+    }
+    for x in [r.x(), r.max.x] {
+        edge(r.height() - 2. * radius, &|a, b| {
+            Rect::new(x - h, r.y() + radius + a, x + h, r.y() + radius + b)
+        });
+    }
+}
+
 struct Route {
     a: Point,
     b: Point,
@@ -139,6 +205,131 @@ impl Route {
 }
 
 impl Renderer {
+    fn color(&self, name: &str) -> Option<Color> {
+        self.colors.borrow().as_ref().and_then(|f| f(name))
+    }
+    fn port_color(&self, port: &crate::Port, s: &GraphStyle) -> Color {
+        self.color(&port.kind).unwrap_or_else(|| match &s.rows {
+            Some(rows) => rows.port,
+            None => name_color(&port.kind),
+        })
+    }
+    /// A card with a row per port.
+    fn listed_card(
+        &mut self,
+        cx: &mut PaintCx<'_>,
+        frame: &Frame<'_>,
+        n: &Node,
+        s: &GraphStyle,
+        rows: &astra_style::PortRows,
+        labels: &mut PortLabels,
+    ) {
+        let z = frame.camera.zoom();
+        let r = frame.rect(n.id, n.rect);
+        let selected = frame.selected.contains(&n.id);
+        let hover = frame.hovered == Some(n.id);
+        let pinned = self.pinned.get().is_some_and(|p| p.get() == Some(n.id));
+        let (radius, header) = (s.radius * z, s.header * z);
+        let list = cx.list();
+        if z >= s.shadow_zoom {
+            list.box_shadow(
+                r,
+                radius,
+                BoxShadow {
+                    offset: Vec2::new(0., 3.) * z,
+                    blur: if hover || selected { 14. } else { 8. } * z,
+                    spread: 0.,
+                    color: s.shadow,
+                },
+            );
+        }
+        let body = if hover { s.hover } else { s.surface };
+        list.fill_rounded_rect(r, radius, body);
+        let category = self
+            .color(&n.category)
+            .unwrap_or_else(|| name_color(&n.category));
+        list.fill_rounded_rect(
+            Rect::new(r.x(), r.y(), r.max.x, r.y() + header.min(r.height())),
+            astra_core::CornerRadii::top(radius),
+            category,
+        );
+        let ports = n.inputs.len() + n.outputs.len();
+        let top = r.y()
+            + header
+            + (rows.first + ports.saturating_sub(1) as f32 * rows.pitch + rows.gap) * z;
+        let side = r.width() - 2. * rows.side * z;
+        let picture = Rect::from_xywh(r.x() + rows.side * z, top, side, side);
+        if picture.max.y <= r.max.y && side > 2. {
+            let line = (z * 0.9).max(1.);
+            list.fill_rect(picture, s.preview);
+            (self.preview)(list, n, picture.inflate(-line, -line));
+        }
+        let (width, color) = if selected {
+            (s.strokes[1], rows.outlines[1])
+        } else {
+            (s.strokes[usize::from(hover)], rows.outlines[0])
+        };
+        if pinned && !selected {
+            dashed(
+                list,
+                r,
+                radius,
+                rows.dash.map(|v| v * z),
+                2.6 * z,
+                rows.outlines[2],
+            );
+        } else {
+            list.stroke_rounded_rect(r, radius, Border::new(width * z, color));
+        }
+        if z >= s.detail_zoom {
+            let title = labels.0.get(cx.fonts(), &n.title, &s.title);
+            let at = Point::new(
+                r.x() + 6. * z,
+                r.y() - rows.title_gap * z - title.size().height,
+            );
+            let ink = if selected {
+                rows.outlines[1]
+            } else {
+                rows.title
+            };
+            cx.list().text(at, &title, ink);
+        }
+        let wiring = self.wiring.get();
+        labels.1.resize_with(ports, TextCache::default);
+        for (row, pin) in Pin::all(n).enumerate() {
+            let p = pin.position(n, r, z, s);
+            let port = pin.port(n);
+            let active =
+                wiring.hover == Some(pin) || wiring.start.is_some_and(|(start, _)| start == pin);
+            let rad = (s.port + 0.8) * z * if active { 1.3 } else { 1. };
+            cx.list().rounded_rect(
+                Rect::from_xywh(p.x - rad, p.y - rad, rad * 2., rad * 2.),
+                rad,
+                self.port_color(port, s),
+                Some(Border::new(s.strokes[0] * z, rows.port_outline)),
+            );
+            if z >= s.detail_zoom {
+                let inset = rows.label_inset * z;
+                let label = labels.1[row].get_elided(
+                    cx.fonts(),
+                    &port.label,
+                    &rows_label(rows, z),
+                    (r.width() - 2. * inset).max(0.),
+                );
+                let size = label.size();
+                let x = if pin.input {
+                    p.x + inset
+                } else {
+                    p.x - inset - size.width
+                };
+                cx.list().text(
+                    Point::new(x, (p.y - size.height / 2.).round()),
+                    &label,
+                    s.text,
+                );
+            }
+        }
+    }
     fn paint(&mut self, cx: &mut PaintCx<'_>, graph: &Graph, frame: &Frame<'_>) {
         let mut s = GraphStyle::resolve(&cx.styles());
         let z = frame.camera.zoom();
@@ -184,13 +375,13 @@ impl Renderer {
             }
         }
         let wiring = self.wiring.get();
-        let straight = self.straight.get();
+        let straight = self.straight.get().get();
         let header = s.header * z;
         let position = |pin: Pin| {
             let n = graph.node(pin.socket.node)?;
             let ports = if pin.input { &n.inputs } else { &n.outputs };
             ports.get(pin.socket.port)?;
-            Some(pin.position(n, frame.rect(n.id, n.rect), header))
+            Some(pin.position(n, frame.rect(n.id, n.rect), z, &s))
         };
         let margin = s.reach * z + s.port;
         graph.wires.query(
@@ -221,17 +412,23 @@ impl Renderer {
             let color = if active || wiring.hover == Some(input) || wiring.hover == Some(output) {
                 s.accent
             } else {
-                output
-                    .color(graph.node(from.node).unwrap())
-                    .mix(s.text, 0.25)
+                let color = self.port_color(output.port(graph.node(from.node).unwrap()), &s);
+                if s.rows.is_some() {
+                    color
+                } else {
+                    color.mix(s.text, 0.25)
+                }
             };
-            let route = Route::new(
+            let mut route = Route::new(
                 position(output).unwrap(),
                 position(input).unwrap(),
                 z,
                 &s,
                 straight,
             );
+            if s.rows.is_some() {
+                route.width *= 0.5;
+            }
             if active {
                 route.draw(
                     cx.list(),
@@ -247,6 +444,8 @@ impl Renderer {
         }
         self.labels
             .resize_with(frame.visible.len(), TextCache::default);
+        self.ports
+            .resize_with(frame.visible.len(), Default::default);
         for (row, &i) in frame.visible.iter().enumerate() {
             if i >= graph.nodes.len() {
                 let note = &graph.comments[i - graph.nodes.len()];
@@ -284,6 +483,12 @@ impl Renderer {
                 continue;
             }
             let n = &graph.nodes[i];
+            if let Some(rows) = &s.rows {
+                let mut labels = std::mem::take(&mut self.ports[row]);
+                self.listed_card(cx, frame, n, &s, rows, &mut labels);
+                self.ports[row] = labels;
+                continue;
+            }
             let r = frame.rect(n.id, n.rect);
             let selected = frame.selected.contains(&n.id);
             let hover = frame.hovered == Some(n.id);
@@ -366,11 +571,15 @@ impl Renderer {
                 }
             }
             for pin in Pin::all(n) {
-                let p = pin.position(n, r, header);
+                let p = pin.position(n, r, z, &s);
                 let active = wiring.hover == Some(pin)
                     || wiring.start.is_some_and(|(start, _)| start == pin);
                 let rad = s.port * z * if active { 1.35 } else { 1. };
-                let color = if active { s.accent } else { pin.color(n) };
+                let color = if active {
+                    s.accent
+                } else {
+                    self.port_color(pin.port(n), &s)
+                };
                 cx.list().rounded_rect(
                     Rect::from_xywh(p.x - rad, p.y - rad, rad * 2., rad * 2.),
                     rad,
@@ -404,7 +613,11 @@ pub struct GraphEditor {
     camera: Signal<Option<Camera>>,
     selection: Signal<Selection>,
     wiring: Rc<Cell<Wiring>>,
-    straight: Signal<bool>,
+    straight: Rc<Cell<Signal<bool>>>,
+    colors: Rc<RefCell<Option<Colors>>>,
+    pinned: Rc<Cell<Option<Signal<Option<u64>>>>>,
+    view: Option<Signal<Option<(Rect, Camera)>>>,
+    reserved: f32,
     candidates: Vec<usize>,
     handler: Handler,
     types: Rc<Vec<NodeType>>,
@@ -425,10 +638,15 @@ impl GraphEditor {
         handler: impl Fn(Edit) + 'static,
     ) -> Self {
         let wiring = Rc::new(Cell::new(Wiring::default()));
-        let straight = astra_reactive::signal(false);
+        let straight = Rc::new(Cell::new(astra_reactive::signal(false)));
+        let colors = Rc::new(RefCell::new(None));
+        let pinned = Rc::new(Cell::new(None));
         let mut painter = Renderer {
-            straight,
+            straight: straight.clone(),
+            colors: colors.clone(),
+            pinned: pinned.clone(),
             labels: vec![],
+            ports: vec![],
             captions: vec![],
             wires: vec![],
             preview: Box::new(preview),
@@ -448,6 +666,10 @@ impl GraphEditor {
             selection,
             wiring,
             straight,
+            colors,
+            pinned,
+            view: None,
+            reserved: 0.,
             candidates: vec![],
             handler,
             types: Rc::default(),
@@ -481,6 +703,39 @@ impl GraphEditor {
     pub fn node_types(mut self, types: Vec<NodeType>) -> Self {
         self.types = Rc::new(types);
         self.nested = true;
+        self
+    }
+    /// Colour categories and port types by name. Names without a colour get a stable one
+    /// of their own.
+    #[must_use]
+    pub fn colors(self, colors: impl Fn(&str) -> Option<Color> + 'static) -> Self {
+        *self.colors.borrow_mut() = Some(Rc::new(colors));
+        self
+    }
+    /// Keep the choice between straight and curved links in the application's signal.
+    #[must_use]
+    pub fn straight_links(self, straight: Signal<bool>) -> Self {
+        self.straight.set(straight);
+        self
+    }
+    /// Mark the node with this id as pinned, on cards that list their ports.
+    #[must_use]
+    pub fn pinned(self, pinned: Signal<Option<u64>>) -> Self {
+        self.pinned.set(Some(pinned));
+        self
+    }
+    /// Report the editor's rectangle and camera, so that the application can turn a
+    /// point in the window into one in the scene.
+    #[must_use]
+    pub fn view(mut self, view: Signal<Option<(Rect, Camera)>>) -> Self {
+        self.view = Some(view);
+        self
+    }
+    /// Keep fitted content clear of this much width at the sides, for controls the
+    /// application places over the canvas.
+    #[must_use]
+    pub fn reserve_sides(mut self, width: f32) -> Self {
+        self.reserved = width;
         self
     }
     /// Disable the graph and its toolbar.
@@ -524,7 +779,7 @@ impl GraphEditor {
                     .disabled(disabled.clone()),
             ),
         );
-        let straight = self.straight;
+        let straight = self.straight.get();
         buttons.push(
             Tooltip::new("Straight links  ·  L").with(
                 IconButton::new(Icon::GRAPH, "Straight links", move || {
@@ -644,7 +899,7 @@ impl GraphEditor {
         for (kind, t) in types.iter().enumerate() {
             let edit = if let Some((pin, required)) = source {
                 let ports = if pin.input { &t.outputs } else { &t.inputs };
-                let Some(port) = ports.iter().position(|p| p == required) else {
+                let Some(port) = ports.iter().position(|p| p.kind == required.kind) else {
                     continue;
                 };
                 Edit::AddConnected {
@@ -746,13 +1001,10 @@ impl GraphEditor {
             ),
             &mut self.candidates,
         );
-        let straight = self.straight.get_untracked();
+        let straight = self.straight.get().get_untracked();
         let project = |socket: Socket, input| {
             let n = graph.node(socket.node).unwrap();
-            cam.project(
-                cx.rect(),
-                Pin { socket, input }.position(n, n.rect, s.header),
-            )
+            cam.project(cx.rect(), Pin { socket, input }.position(n, n.rect, 1., &s))
         };
         let mut best = None;
         let mut nearest = f32::INFINITY;
@@ -788,7 +1040,7 @@ impl GraphEditor {
                 continue;
             };
             for pin in Pin::all(node) {
-                let v = pin.position(node, node.rect, s.header) - point;
+                let v = pin.position(node, node.rect, 1., &s) - point;
                 let d = v.x.hypot(v.y);
                 if d < distance {
                     distance = d;
@@ -808,6 +1060,7 @@ impl Widget for GraphEditor {
         self.canvas.measure(cx)
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        self.canvas.set_horizontal_margin(self.reserved);
         let Some(controls) = cx.child_hints().first() else {
             return;
         };
@@ -819,7 +1072,8 @@ impl Widget for GraphEditor {
         } else {
             Rect::ZERO
         };
-        self.canvas.set_horizontal_margin(self.toolbar.width());
+        self.canvas
+            .set_horizontal_margin(self.toolbar.width().max(self.reserved));
         cx.place_child(0, self.toolbar);
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
@@ -827,11 +1081,11 @@ impl Widget for GraphEditor {
         if self.disabled.get() {
             self.wiring.set(Wiring::default())
         }
-        self.center.set(
-            self.canvas
-                .view(cx.rect(), CanvasStyle::resolve(&styles))
-                .center,
-        );
+        let camera = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
+        self.center.set(camera.center);
+        if let Some(view) = self.view {
+            view.set_if_changed(Some((cx.rect(), camera)));
+        }
         self.canvas.paint(cx);
         if !self.toolbar.is_empty() {
             let s = GraphStyle::resolve(&styles);
@@ -1036,7 +1290,7 @@ impl Widget for GraphEditor {
                     if let Key::Character(c) = &k.key {
                         if !cmd && c.eq_ignore_ascii_case("l") {
                             if !k.repeat {
-                                self.straight.update(|on| *on = !*on);
+                                self.straight.get().update(|on| *on = !*on);
                             }
                             return Propagation::Stop;
                         }

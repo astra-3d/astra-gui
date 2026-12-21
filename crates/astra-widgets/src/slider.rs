@@ -68,6 +68,12 @@ impl Slider {
         self.field.spec.precision = decimals;
         self
     }
+    /// Text after the number, such as `°` or ` km`.
+    #[must_use]
+    pub fn unit(mut self, unit: &'static str) -> Self {
+        self.field.spec.unit = unit;
+        self
+    }
 
     /// Disables the slider while `disabled` is true.
     #[must_use]
@@ -102,7 +108,7 @@ impl Widget for Slider {
         let sample = self
             .field
             .spec
-            .format(self.field.spec.max.abs().max(self.field.spec.min.abs()));
+            .display(self.field.spec.max.abs().max(self.field.spec.min.abs()));
         let value_w = self
             .sample_cache
             .get(cx.fonts(), &sample, &style.text)
@@ -149,10 +155,12 @@ impl Widget for Slider {
         let fraction = self.field.spec.fraction(value);
         let mut fill_rect = None;
         if fraction > 0.0 {
-            // Inside the outline, with no minimum width beyond one pixel.
             let b = style.frame.border_width;
             let inner = rect.inflate(-b, -b);
-            let width = (inner.width() * fraction).round().max(1.0);
+            let width = (inner.width() * fraction)
+                .round()
+                .max(style.min_fill)
+                .min(inner.width());
             let fill = Rect::from_xywh(inner.min.x, inner.min.y, width, inner.height());
             // The fill's end is nearly square; the box's own corners round its start.
             let rounder = style.frame.radius - b > style.fill_radius + 1.0;
@@ -166,7 +174,7 @@ impl Widget for Slider {
             }
             fill_rect = Some(fill);
         }
-        let text = self.field.spec.format(value);
+        let text = self.field.spec.display(value);
         let value_layout = self.value_cache.get(cx.fonts(), &text, &style.text);
         let value_x = rect.max.x - style.value_inset - value_layout.size().width;
         let label = self.field.label.get();

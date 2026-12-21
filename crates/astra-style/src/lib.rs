@@ -24,7 +24,7 @@
 //! it is drawn. Widgets must not hard-code a colour or a metric; they read them from here.
 
 mod canvas;
-pub use canvas::{CanvasStyle, GraphStyle};
+pub use canvas::{CanvasStyle, GraphStyle, PortRows};
 mod chrome;
 mod document;
 mod dropdown;
@@ -37,6 +37,7 @@ mod scale;
 mod settings;
 mod spinner;
 mod theme;
+mod tree;
 mod widgets;
 
 pub use chrome::{IconButtonStyle, NavItemStyle, TitleBarStyle, WindowButtonStyle};
@@ -45,6 +46,7 @@ pub use scale::{Sanitized, UiScale};
 pub use settings::SettingsStyle;
 pub use spinner::SpinnerStyle;
 pub use theme::{Anchors, Look, Metrics, Motion, Theme, ThemeKind, Typography};
+pub use tree::TreeStyle;
 pub use widgets::{
     ButtonStyle, CardStyle, CheckStyle, ComboStyle, DropIndicator, FrameStyle, Interaction,
     LabelStyle, NumberFieldStyle, PanelStyle, PopupStyle, RangeBarStyle, ScrollBarStyle,

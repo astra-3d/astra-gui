@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use astra_core::{Color, CornerRadii, Rect, Vec2};
-use astra_render::{Border, BoxShadow, DisplayList, GpuContext, Image, Renderer, wgpu};
+use astra_render::{Border, BoxShadow, DisplayList, GpuContext, GpuLayer, Image, Renderer, wgpu};
 
 const BG: Color = Color::from_hex(0x191919);
 const FILL: Color = Color::from_hex(0x5E81AC);
@@ -391,4 +391,23 @@ fn gpu_layers_preserve_order_clips_and_cached_pixels() {
     assert_eq!(render(&list, 2.).1.layers_rendered, 2);
     assert_eq!(render(&DisplayList::new(), 2.).1.layers_rendered, 0);
     assert_eq!(render(&list, 2.).1.layers_rendered, 2);
+}
+
+#[test]
+fn a_bitmap_layer_is_scaled_smoothly_and_uploaded_once() {
+    let picture = GpuLayer::from_pixels(
+        2,
+        1,
+        &[Color::from_hex(0xFF0000), Color::from_hex(0x0000FF)],
+    );
+    let mut list = DisplayList::new();
+    list.layer(Rect::from_xywh(10.0, 5.0, 40.0, 10.0), picture);
+    let Some(image) = render("bitmap", &list, 60, 20, 1.0) else {
+        return;
+    };
+    assert_eq!(image.pixel(12, 10), [255, 0, 0, 255]);
+    assert_eq!(image.pixel(47, 10), [0, 0, 255, 255]);
+    let [r, _, b, _] = image.pixel(30, 10);
+    assert!(r > 100 && b > 100, "blended in the middle: {r} {b}");
+    assert_eq!(image.pixel(5, 10), [0x19, 0x19, 0x19, 255]);
 }

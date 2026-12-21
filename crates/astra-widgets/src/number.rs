@@ -3,7 +3,7 @@ use crate::{
     Prop, TextField,
     common::{StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin},
 };
-use astra_core::{CursorIcon, Key, NamedKey, PointerButton, Rect};
+use astra_core::{CursorIcon, Key, NamedKey, Point, PointerButton, Rect};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::{Scope, Signal, signal};
 use astra_render::Border;
@@ -20,6 +20,8 @@ pub(crate) struct Numeric {
     pub max: f64,
     pub step: f64,
     pub precision: usize,
+    /// Shown after the number, but not part of what the user types.
+    pub unit: &'static str,
 }
 impl Numeric {
     pub fn new(range: RangeInclusive<f64>) -> Self {
@@ -34,6 +36,7 @@ impl Numeric {
             max,
             step: 0.,
             precision: 2,
+            unit: "",
         }
     }
     pub fn set_step(&mut self, step: f64) {
@@ -41,6 +44,9 @@ impl Numeric {
     }
     pub fn format(self, v: f64) -> String {
         format!("{v:.*}", self.precision.min(15))
+    }
+    pub fn display(self, v: f64) -> String {
+        self.format(v) + self.unit
     }
     pub fn clamp(self, v: f64) -> f64 {
         if v.is_nan() {
@@ -141,6 +147,7 @@ pub struct NumberField {
     pub(crate) spec: Numeric,
     pub(crate) disabled: Prop<bool>,
     pub(crate) loading: Prop<bool>,
+    steppers: bool,
     draft: Option<Box<Draft>>,
     cache: TextCache,
     caption: TextCache,
@@ -159,6 +166,7 @@ impl NumberField {
             spec: Numeric::new(range),
             disabled: false.into(),
             loading: false.into(),
+            steppers: false,
             draft: None,
             cache: TextCache::default(),
             caption: TextCache::default(),
@@ -177,6 +185,28 @@ impl NumberField {
         self.spec.precision = decimals;
         self
     }
+    /// Text after the number, such as `°` or ` km`.
+    #[must_use]
+    pub fn unit(mut self, unit: &'static str) -> Self {
+        self.spec.unit = unit;
+        self
+    }
+    /// Add a button at each end that moves the value one step down or up.
+    #[must_use]
+    pub fn steppers(mut self) -> Self {
+        self.steppers = true;
+        self
+    }
+    /// The buttons at the ends, if there is room for them.
+    fn step_buttons(&self, r: Rect, height: f32) -> Option<[Rect; 2]> {
+        let side = (height * 0.8).round();
+        (self.steppers && r.width() > 4. * side).then(|| {
+            [
+                Rect::new(r.x(), r.y(), r.x() + side, r.max.y),
+                Rect::new(r.max.x - side, r.y(), r.max.x, r.max.y),
+            ]
+        })
+    }
     /// Omit this field from focus traversal and ignore input.
     #[must_use]
     pub fn disabled(mut self, disabled: impl Into<Prop<bool>>) -> Self {
@@ -188,6 +218,18 @@ impl NumberField {
     pub fn loading(mut self, loading: impl Into<Prop<bool>>) -> Self {
         self.loading = loading.into();
         self
+    }
+    /// Which way the step button at `position` goes.
+    fn button_at(&self, cx: &EventCx<'_>, position: Point) -> Option<f64> {
+        let height = NumberFieldStyle::resolve(&cx.styles(), Default::default())
+            .row
+            .height;
+        let [down, up] = self.step_buttons(cx.rect(), height)?;
+        if down.contains(position) {
+            Some(-1.)
+        } else {
+            up.contains(position).then_some(1.)
+        }
     }
     pub(crate) fn editing(&self) -> bool {
         self.draft.is_some()
@@ -272,7 +314,29 @@ impl Widget for NumberField {
         );
         paint_frame(cx.list(), rect, &frame);
         let row = s.row;
-        let mut right = rect.max.x - row.value_inset;
+        let buttons = self.step_buttons(rect, row.height);
+        let mut inner = rect;
+        if let Some([down, up]) = buttons {
+            inner = Rect::new(down.max.x, rect.y(), up.x(), rect.max.y);
+            let line = row.frame.border_width;
+            for (button, side, edge) in [(down, -1., down.max.x - line), (up, 1., up.x())] {
+                cx.list().fill_rect(
+                    Rect::new(edge, rect.y() + line, edge + line, rect.max.y - line),
+                    frame.border,
+                );
+                let c = button.center();
+                let (w, h) = (row.text.size * 0.36, row.text.size * 0.33);
+                let points = [
+                    Point::new(c.x + side * w, c.y),
+                    Point::new(c.x - side * w, c.y - h),
+                    Point::new(c.x - side * w, c.y + h),
+                    Point::new(c.x + side * w, c.y),
+                ];
+                cx.list()
+                    .polyline(&points, line, row.label_color.with_alpha(0.8));
+            }
+        }
+        let mut right = inner.max.x - row.value_inset;
         if loading {
             let spin = SpinnerStyle::resolve(&styles);
             let area = Rect::from_xywh(
@@ -284,10 +348,10 @@ impl Widget for NumberField {
             crate::spinner::paint(cx, area.intersect(rect), spin, spin.color);
             right -= spin.diameter + spin.gap;
         }
-        let x = rect.x() + row.label_inset;
+        let x = inner.x() + row.label_inset;
         let number = self.cache.get_elided(
             cx.fonts(),
-            &self.spec.format(value),
+            &self.spec.display(value),
             &row.text,
             (right - x).max(0.),
         );
@@ -372,12 +436,28 @@ impl Widget for NumberField {
                     self.value.set_if_changed(self.spec.snap(v));
                 }
             }
+            // A press focuses the field too; on a step button it only steps.
+            Event::FocusIn if cx.is_pressed() && self.steppers => {}
             Event::FocusIn => self.begin(cx),
-            Event::PointerMove { .. } => cx.set_cursor(CursorIcon::Text),
+            Event::PointerMove { position } => {
+                let over = self.button_at(cx, *position).is_some();
+                cx.set_cursor(if over {
+                    CursorIcon::Pointer
+                } else {
+                    CursorIcon::Text
+                });
+            }
             Event::PointerDown {
                 button: PointerButton::Primary,
+                position,
                 ..
-            } => self.begin(cx),
+            } => match self.button_at(cx, *position) {
+                Some(step) => {
+                    let value = self.value.get_untracked() + step * self.spec.step.max(1e-9);
+                    self.value.set_if_changed(self.spec.snap(value));
+                }
+                None => self.begin(cx),
+            },
             Event::Key(k) if k.pressed && (k.key.is(NamedKey::Enter) || k.key.is(NamedKey::F2)) => {
                 self.begin(cx)
             }

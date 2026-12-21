@@ -273,6 +273,21 @@ impl EventCx<'_> {
         }
     }
 
+    /// Removes the widget's children and adds these instead.
+    pub fn replace_children(&mut self, children: impl IntoIterator<Item = crate::Element>) {
+        for child in self.ui.children(self.id).to_vec() {
+            self.ui.remove(child);
+        }
+        for child in children {
+            self.ui.add_child(self.id, child);
+        }
+    }
+
+    /// Scrolls the areas around the widget until `area`, a part of it, is in view.
+    pub fn reveal(&mut self, area: Rect) {
+        self.ui.scroll_rect_into_view(self.id, area);
+    }
+
     /// Takes keyboard focus.
     pub fn request_focus(&mut self) {
         self.ui.pending_focus = Some(Some(self.id));

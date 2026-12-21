@@ -26,11 +26,21 @@ use std::collections::{HashMap, HashSet};
 pub struct Port {
     /// Application-defined type name, also used to derive a stable colour.
     pub kind: String,
+    /// Name shown beside the port by cards that list their ports.
+    #[serde(default)]
+    pub label: String,
 }
 impl Port {
     /// A socket carrying the given type.
     pub fn new(kind: impl Into<String>) -> Self {
-        Self { kind: kind.into() }
+        Self::named(kind, "")
+    }
+    /// A named socket.
+    pub fn named(kind: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            kind: kind.into(),
+            label: label.into(),
+        }
     }
 }
 
@@ -257,7 +267,8 @@ impl Graph {
         let to = self
             .node(link.to.node)
             .and_then(|n| n.inputs.get(link.to.port));
-        link.from.node != link.to.node && from.is_some() && from == to
+        link.from.node != link.to.node
+            && from.zip(to).is_some_and(|(from, to)| from.kind == to.kind)
     }
 }
 

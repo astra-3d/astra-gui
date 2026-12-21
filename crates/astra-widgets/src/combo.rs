@@ -46,6 +46,8 @@ pub struct ComboBox {
     options: Prop<Vec<String>>,
     selected: Signal<usize>,
     disabled: Prop<bool>,
+    overlay: bool,
+    placeholder: Prop<String>,
     popup: Option<WidgetId>,
     label_cache: TextCache,
     value_cache: TextCache,
@@ -61,6 +63,8 @@ impl ComboBox {
             options: options.into(),
             selected,
             disabled: Prop::Fixed(false),
+            overlay: false,
+            placeholder: "".into(),
             popup: None,
             label_cache: TextCache::default(),
             value_cache: TextCache::default(),
@@ -82,10 +86,24 @@ impl ComboBox {
         self
     }
 
+    /// Draws the box to lie on a picture: it only darkens what is behind it.
+    #[must_use]
+    pub fn overlay(mut self) -> Self {
+        self.overlay = true;
+        self
+    }
+
     /// Disables the combo box while `disabled` is true.
     #[must_use]
     pub fn disabled(mut self, disabled: impl Into<Prop<bool>>) -> Self {
         self.disabled = disabled.into();
+        self
+    }
+
+    /// Shown muted while `selected` is not the index of an option.
+    #[must_use]
+    pub fn placeholder(mut self, text: impl Into<Prop<String>>) -> Self {
+        self.placeholder = text.into();
         self
     }
 
@@ -101,6 +119,15 @@ impl ComboBox {
             )
         } else {
             rect
+        }
+    }
+
+    fn style(&self, styles: &Styles, state: Interaction) -> ComboStyle {
+        let style = ComboStyle::resolve(styles, state);
+        if self.overlay {
+            style.overlay(styles)
+        } else {
+            style
         }
     }
 
@@ -150,7 +177,7 @@ impl ComboBox {
 
 impl Widget for ComboBox {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
-        let style = ComboStyle::resolve(&cx.styles(), Default::default());
+        let style = self.style(&cx.styles(), Default::default());
         let widest = self
             .options
             .get()
@@ -187,9 +214,9 @@ impl Widget for ComboBox {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let state = interaction(cx, self.disabled.get(), false);
         let styles = cx.styles();
-        let style = ComboStyle::resolve(&styles, state);
+        let style = self.style(&styles, state);
         let amounts = self.tweens.update(cx, &styles, state);
-        let frame = blended_frame(|s| ComboStyle::resolve(&styles, s).frame, state, amounts);
+        let frame = blended_frame(|s| self.style(&styles, s).frame, state, amounts);
         let rect = cx.rect();
         let boxed = self.box_rect(rect);
         paint_frame(cx.list(), boxed, &frame);
@@ -205,13 +232,17 @@ impl Widget for ComboBox {
             cx.list().text(origin, &layout, style.label_color);
         }
         let options = self.options.get();
-        let value = options
-            .get(self.selected.get())
-            .cloned()
-            .unwrap_or_default();
+        let chosen = options.get(self.selected.get()).cloned();
+        let color = if chosen.is_some() || state.disabled {
+            style.text_color
+        } else {
+            style.placeholder_color
+        };
+        let value = chosen.unwrap_or_else(|| self.placeholder.get());
         let button = match style.indicator {
             DropIndicator::Button => paint_drop_button(cx.list(), boxed, &style),
             DropIndicator::Chevron => paint_chevron(cx.list(), boxed, &style),
+            DropIndicator::Cell => paint_drop_cell(cx.list(), boxed, &style),
         };
         let left = boxed.min.x + style.text_inset;
         let layout =
@@ -224,7 +255,7 @@ impl Widget for ComboBox {
             button.min.x,
             boxed.max.y,
         ));
-        cx.list().text(origin, &layout, style.text_color);
+        cx.list().text(origin, &layout, color);
         cx.list().pop_clip();
         cx.list().pop_clip();
     }
@@ -337,6 +368,20 @@ fn paint_drop_button(list: &mut DisplayList, boxed: Rect, style: &ComboStyle) ->
     let inner = Rect::new(x0 + 1.0, y0 + 1.0, x1 - 2.0, y1 - 2.0);
     paint_arrow(list, inner, style.arrow, style.arrow_size);
     button
+}
+
+/// A triangle on a darker cell inside the box's outline.
+fn paint_drop_cell(list: &mut DisplayList, boxed: Rect, style: &ComboStyle) -> Rect {
+    let b = style.frame.border_width;
+    let cell = Rect::new(
+        boxed.max.x - b - style.button_width,
+        boxed.min.y + b,
+        boxed.max.x - b,
+        boxed.max.y - b,
+    );
+    list.fill_rect(cell, style.button_dark);
+    paint_arrow(list, cell, style.arrow, style.arrow_size);
+    cell
 }
 
 /// A chevron pointing down, centred in a square area at the box's right end. Returns the
