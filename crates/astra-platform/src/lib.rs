@@ -126,6 +126,12 @@ pub trait Application {
 
     /// Called for each event on one of the application's windows.
     fn window_event(&mut self, platform: &Platform<'_>, window: WindowId, event: WindowEvent);
+
+    /// Called when the loop has handled the events at hand and is about to sleep. Set
+    /// when to wake with [`Platform::wake_at`]; by default it sleeps until the next event.
+    fn about_to_wait(&mut self, platform: &Platform<'_>) {
+        let _ = platform;
+    }
 }
 
 /// Access to the running event loop, passed to every [`Application`] callback.
@@ -179,6 +185,16 @@ impl Platform<'_> {
             .create_window(attributes)
             .map_err(|e| PlatformError(e.to_string()))?;
         Ok(Window(Arc::new(window)))
+    }
+
+    /// Wakes the loop at `at` even if no event arrives, or, with `None`, sleeps until the
+    /// next event. Applies until changed; set it again from each
+    /// [`Application::about_to_wait`].
+    pub fn wake_at(&self, at: Option<std::time::Instant>) {
+        self.event_loop.set_control_flow(match at {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        });
     }
 
     /// Stops the event loop after the current callback returns. [`run`] then returns.
@@ -323,6 +339,13 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
                 proxy: &self.proxy,
             });
         }
+    }
+
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.app.about_to_wait(&Platform {
+            event_loop,
+            proxy: &self.proxy,
+        });
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {

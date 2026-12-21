@@ -183,6 +183,10 @@ trait Content {
     fn input(&mut self, input: InputEvent) -> bool;
     /// Whether another frame is needed right after this one.
     fn animating(&self) -> bool;
+    /// Tells the content the time now; returns whether a frame is needed.
+    fn tick(&mut self, elapsed: Duration) -> bool;
+    /// When the content next needs a frame without input, as time since start.
+    fn next_wake(&self) -> Option<Duration>;
     /// The cursor to show.
     fn cursor(&self) -> CursorIcon;
 }
@@ -205,6 +209,14 @@ impl<F: FnMut(&mut DisplayList, Size)> Content for PaintFn<F> {
 
     fn animating(&self) -> bool {
         false
+    }
+
+    fn tick(&mut self, _elapsed: Duration) -> bool {
+        false
+    }
+
+    fn next_wake(&self) -> Option<Duration> {
+        None
     }
 
     fn cursor(&self) -> CursorIcon {
@@ -263,6 +275,23 @@ impl Content for UiContent {
         match self {
             UiContent::Running(ui) => ui.is_animating(),
             UiContent::Starting { .. } => false,
+        }
+    }
+
+    fn tick(&mut self, elapsed: Duration) -> bool {
+        match self {
+            UiContent::Running(ui) => {
+                ui.set_time(elapsed);
+                ui.needs_frame()
+            }
+            UiContent::Starting { .. } => false,
+        }
+    }
+
+    fn next_wake(&self) -> Option<Duration> {
+        match self {
+            UiContent::Running(ui) => ui.next_timer(),
+            UiContent::Starting { .. } => None,
         }
     }
 
@@ -376,6 +405,8 @@ impl<C: Content> Runner<C> {
             return;
         };
         let cursor = self.content.cursor();
+        // Widgets start transitions and timers from the time of the input.
+        self.content.tick(self.started.elapsed());
         if self.content.input(input) {
             state.window.request_redraw();
         }
@@ -391,6 +422,23 @@ impl<C: Content> Application for Runner<C> {
         if let Err(e) = self.open(platform) {
             self.fail(platform, e);
         }
+    }
+
+    fn about_to_wait(&mut self, platform: &Platform<'_>) {
+        // Draw if a timer has run out; otherwise sleep until the next one does, or until
+        // the next event. A timer already due is delivered by the frame requested here.
+        let now = self.started.elapsed();
+        if self.content.tick(now)
+            && let Some(state) = &self.state
+        {
+            state.window.request_redraw();
+        }
+        let wake = self
+            .content
+            .next_wake()
+            .filter(|&at| at > now)
+            .map(|at| self.started + at);
+        platform.wake_at(wake);
     }
 
     fn window_event(&mut self, platform: &Platform<'_>, _window: WindowId, event: WindowEvent) {

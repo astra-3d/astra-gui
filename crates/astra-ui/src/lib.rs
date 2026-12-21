@@ -62,7 +62,7 @@ mod ui;
 mod widget;
 
 pub use context::{ArrangeCx, EventCx, MeasureCx, PaintCx};
-pub use event::{Event, InputEvent, KeyEvent};
+pub use event::{Event, InputEvent, KeyEvent, TimerId};
 pub use tween::Tween;
 pub use ui::{FrameStats, SemanticNode, Ui, WidgetId};
 pub use widget::{Element, Propagation, Role, Widget};

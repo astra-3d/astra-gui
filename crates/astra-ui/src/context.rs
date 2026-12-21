@@ -215,6 +215,39 @@ impl EventCx<'_> {
         self.ui.pending_focus = Some(Some(self.id));
     }
 
+    /// Starts a timer: the widget receives [`Event::Timer`](crate::Event::Timer) with the returned id once
+    /// `after` has passed. No frames are drawn while it runs.
+    pub fn start_timer(&mut self, after: std::time::Duration) -> crate::event::TimerId {
+        let id = crate::event::TimerId(self.ui.next_timer_id);
+        self.ui.next_timer_id += 1;
+        self.ui.timers.push((self.ui.elapsed + after, self.id, id));
+        id
+    }
+
+    /// Stops a timer before it runs out. Does nothing if it already has.
+    pub fn cancel_timer(&mut self, timer: crate::event::TimerId) {
+        self.ui.timers.retain(|&(_, _, t)| t != timer);
+    }
+
+    /// Opens a transient layer, such as a tooltip, and returns its root: drawn above
+    /// everything, invisible to the pointer and to focus traversal, and closed by any
+    /// press, key or scroll.
+    pub fn open_transient_layer(&mut self, element: impl Into<crate::Element>) -> WidgetId {
+        self.ui.push_transient_layer(element)
+    }
+
+    /// Where the pointer is, if it is over the window.
+    #[must_use]
+    pub fn pointer(&self) -> Option<astra_core::Point> {
+        self.ui.pointer
+    }
+
+    /// Whether some widget holds the pointer for a press or drag.
+    #[must_use]
+    pub fn is_pointer_captured(&self) -> bool {
+        self.ui.capture.is_some()
+    }
+
     /// Gives keyboard focus to `id`, or clears it, once the current event is handled.
     pub fn set_focus(&mut self, id: Option<WidgetId>) {
         self.ui.pending_focus = Some(id);

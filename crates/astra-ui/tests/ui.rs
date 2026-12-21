@@ -586,3 +586,136 @@ fn dropping_the_ui_frees_its_reactive_state() {
     drop(f.ui);
     assert_eq!(live_nodes(), before + outside);
 }
+
+// ---- Timers and transient layers ----------------------------------------------------
+
+/// Starts a timer of `after` when pressed, and logs when it runs out.
+struct Alarm {
+    after: Duration,
+    log: Log,
+}
+
+impl Widget for Alarm {
+    fn measure(&mut self, _cx: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::fixed(Size::new(50.0, 20.0))
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        match event {
+            Event::PointerDown { .. } => {
+                let id = cx.start_timer(self.after);
+                self.log.borrow_mut().push(format!("start {id:?}"));
+                Propagation::Stop
+            }
+            Event::Timer(id) => {
+                self.log
+                    .borrow_mut()
+                    .push(format!("ring {id:?} at {:?}", cx.elapsed()));
+                Propagation::Stop
+            }
+            _ => Propagation::Continue,
+        }
+    }
+}
+
+fn click(ui: &mut Ui, at: Point) {
+    ui.handle_input(InputEvent::PointerMove(at));
+    for pressed in [true, false] {
+        ui.handle_input(InputEvent::PointerButton {
+            button: PointerButton::Primary,
+            pressed,
+        });
+    }
+}
+
+#[test]
+fn timers_run_out_at_their_time_without_frames_in_between() {
+    let log = Log::default();
+    let alarm = Alarm {
+        after: Duration::from_millis(500),
+        log: log.clone(),
+    };
+    let mut ui = Ui::new(FontSystem::without_system_fonts(), alarm);
+    ui.set_size(Size::new(100.0, 100.0));
+    ui.frame(Duration::ZERO);
+    // The press comes at 2 s; the clock is set first, as the runner does.
+    ui.set_time(Duration::from_secs(2));
+    click(&mut ui, Point::new(10.0, 10.0));
+    assert_eq!(ui.next_timer(), Some(Duration::from_millis(2500)));
+    // Nothing to draw while it runs: no animation frames.
+    ui.frame(Duration::from_millis(2016));
+    assert!(!ui.needs_frame() && !ui.is_animating());
+    ui.set_time(Duration::from_millis(2499));
+    assert!(!ui.needs_frame());
+    ui.set_time(Duration::from_millis(2500));
+    assert!(ui.needs_frame(), "a timer has run out");
+    ui.frame(Duration::from_millis(2500));
+    assert_eq!(ui.next_timer(), None);
+    assert_eq!(
+        *log.borrow(),
+        ["start TimerId(0)", "ring TimerId(0) at 2.5s"].map(String::from)
+    );
+    // Time does not go back.
+    ui.set_time(Duration::from_secs(1));
+    ui.frame(Duration::from_secs(1));
+    click(&mut ui, Point::new(10.0, 10.0));
+    assert_eq!(ui.next_timer(), Some(Duration::from_secs(3)));
+}
+
+#[test]
+fn removing_a_widget_cancels_its_timers() {
+    let log = Log::default();
+    let root = Element::new(Column(BoxLayout::column())).child(Alarm {
+        after: Duration::from_millis(100),
+        log: log.clone(),
+    });
+    let mut ui = Ui::new(FontSystem::without_system_fonts(), root);
+    ui.set_size(Size::new(100.0, 100.0));
+    ui.frame(Duration::ZERO);
+    click(&mut ui, Point::new(10.0, 10.0));
+    let alarm = ui.children(ui.root())[0];
+    ui.remove(alarm);
+    assert_eq!(ui.next_timer(), None);
+    ui.frame(Duration::from_secs(1));
+    assert_eq!(log.borrow().len(), 1, "started, never rang");
+}
+
+#[test]
+fn transient_layers_take_no_pointer_or_focus_and_close_on_input() {
+    let log = Log::default();
+    let root = Element::new(Column(BoxLayout::column()))
+        .child(Leaf::new("a", &log).focusable().pressable())
+        .child(Leaf::new("b", &log).focusable());
+    let mut ui = Ui::new(FontSystem::without_system_fonts(), root);
+    ui.set_size(Size::new(100.0, 100.0));
+    ui.frame(Duration::ZERO);
+    let a = ui.children(ui.root())[0];
+    let b = ui.children(ui.root())[1];
+    // A layer over everything, which would take the pointer if it were not transient.
+    let tip = ui.push_transient_layer(Leaf::new("tip", &log).pressable());
+    ui.frame(Duration::ZERO);
+    assert_eq!(ui.hit_test(Point::new(10.0, 10.0)), Some(a));
+    // Tab still walks the tree below.
+    ui.set_focus(Some(a));
+    ui.frame(Duration::ZERO);
+    assert!(ui.layers().contains(&tip), "focus changes do not close it");
+    // A key closes it, and is still delivered.
+    ui.handle_input(InputEvent::Key {
+        key: Key::Named(NamedKey::Tab),
+        pressed: true,
+        repeat: false,
+        text: None,
+    });
+    assert!(ui.layers().is_empty());
+    assert_eq!(ui.focus(), Some(b));
+    // So does a press, which reaches the widget beneath.
+    ui.push_transient_layer(Leaf::new("tip", &log));
+    log.borrow_mut().clear();
+    click(&mut ui, Point::new(10.0, 10.0));
+    assert!(ui.layers().is_empty());
+    assert!(
+        log.borrow().iter().any(|l| l == "a down"),
+        "{:?}",
+        log.borrow()
+    );
+}

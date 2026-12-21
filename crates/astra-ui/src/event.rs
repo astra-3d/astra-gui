@@ -51,7 +51,14 @@ pub enum Event {
         /// Time since the UI was created.
         elapsed: Duration,
     },
+    /// A timer the widget started with [`EventCx::start_timer`](crate::EventCx::start_timer)
+    /// has run out.
+    Timer(TimerId),
 }
+
+/// A timer a widget started; it identifies the [`Event::Timer`] it delivers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct TimerId(pub(crate) u64);
 
 impl Event {
     /// The pointer position, for pointer events.

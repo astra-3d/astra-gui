@@ -57,18 +57,20 @@ The runtime is single-threaded. Signals are not `Send`. Background work, such as
 
 **Widget tree** (`astra-ui`). A `Ui` holds widgets in an arena of nodes with generation-checked `WidgetId`s. Each node has its own reactive scope, a layout tracker, a paint tracker, its size hint, rectangle and display-list fragment, and four flags: needs layout, a descendant needs layout, needs paint, a descendant needs paint. Trackers do not touch the tree; they push the widget's id into a shared list that the `Ui` drains before each pass, so marking dirty never re-enters the tree.
 
-A frame runs animation callbacks, then:
+A frame delivers the timers that have run out and the animation callbacks, then:
 
 1. **Measure**, children before parents, visiting only paths to widgets that need layout. A parent is measured again only if it is dirty itself or a child's hint changed.
 2. **Arrange**, parents before children. A widget is arranged again if it is dirty or its rectangle changed; a child whose rectangle did not change is not visited.
-3. **Paint**, visiting only paths to widgets that need paint. A widget that moved repaints.
-4. **Assemble** the frame's display list from the fragments, in tree order, root then layers, wrapping clipped children in a clip. Skipped when nothing was painted.
+3. **Paint**, visiting only paths to widgets that need paint. A widget that moved repaints. A widget entirely outside the window, or outside a clipping ancestor such as a scroll area, is skipped and stays dirty until it comes into view, so a long scrolled list costs what its visible rows cost.
+4. **Assemble** the frame's display list from the fragments, in tree order, root then layers, wrapping clipped children in a clip and leaving out widgets outside the visible region by the same rule. Skipped when nothing was painted.
 
-Input arrives as `InputEvent`s in logical pixels. Pointer events go to the topmost widget hit, or to the widget that captured the pointer by handling a press, and bubble to ancestors until one stops them. Hover is the path from the root to the widget under the pointer; widgets entering or leaving it get `PointerEnter` or `PointerLeave` and repaint. A primary press focuses the nearest focusable widget on the path; Tab and Shift-Tab move focus in tree order, confined to the topmost layer when one is open. Keys go to the focused widget and bubble. Layers are extra roots above the main tree, hit and drawn after it.
+Input arrives as `InputEvent`s in logical pixels. Pointer events go to the topmost widget hit, or to the widget that captured the pointer by handling a press, and bubble to ancestors until one stops them. Hover is the path from the root to the widget under the pointer; widgets entering or leaving it get `PointerEnter` or `PointerLeave` and repaint. A primary press focuses the nearest focusable widget on the path; Tab and Shift-Tab move focus in tree order, confined to the topmost layer when one is open. Keys go to the focused widget and bubble; while a press holds the pointer, the capturing widget sees them first, so Escape cancels any drag. Layers are extra roots above the main tree, hit and drawn after it. Widgets open and close them from events; closing waits until the event is handled. Transient layers, such as tooltips, are drawn but neither hit nor part of Tab order, and any press, key or scroll closes them.
+
+The `Ui` has a clock, set by the runner before each input (`Ui::set_time`) and by each frame. Transitions and timers start from it. A widget's timer (`EventCx::start_timer`) costs nothing while it runs: `Ui::next_timer` tells the runner when to wake.
 
 `Ui::semantics` lists every widget with its role, label, rectangle, depth and focus state: the shape the accessibility bridge will consume in M8.
 
-**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, and updates the window's cursor.
+**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, sleeps until the next timer otherwise (`Platform::wake_at` from `Application::about_to_wait`), and updates the window's cursor.
 
 ## Styling model
 

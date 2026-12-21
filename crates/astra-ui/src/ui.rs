@@ -109,13 +109,19 @@ pub struct Ui {
     pub(crate) capture: Option<WidgetId>,
     pub(crate) focus: Option<WidgetId>,
     pub(crate) pending_focus: Option<Option<WidgetId>>,
-    pointer: Option<Point>,
+    pub(crate) pointer: Option<Point>,
     pub(crate) modifiers: Modifiers,
     pub(crate) animating: Vec<WidgetId>,
     /// Widgets that asked, while painting, to paint again next frame.
     pub(crate) repaint_next: Vec<WidgetId>,
     /// Layers to close once the current event or frame step is over.
     pub(crate) pending_close: Vec<WidgetId>,
+    /// Layers that close on any press, key or scroll and take no pointer or focus, such
+    /// as tooltips. Also listed in `layers`.
+    pub(crate) transient: Vec<WidgetId>,
+    /// Running timers: when each runs out, whose it is, and its id.
+    pub(crate) timers: Vec<(Duration, WidgetId, crate::event::TimerId)>,
+    pub(crate) next_timer_id: u64,
     pub(crate) cursor: CursorIcon,
     pub(crate) elapsed: Duration,
     list: DisplayList,
@@ -154,6 +160,9 @@ impl Ui {
             animating: Vec::new(),
             repaint_next: Vec::new(),
             pending_close: Vec::new(),
+            transient: Vec::new(),
+            timers: Vec::new(),
+            next_timer_id: 0,
             cursor: CursorIcon::Default,
             elapsed: Duration::ZERO,
             list: DisplayList::new(),
@@ -246,6 +255,14 @@ impl Ui {
         id
     }
 
+    /// Opens a transient layer, such as a tooltip: drawn above everything, but invisible
+    /// to the pointer and to focus traversal, and closed by any press, key or scroll.
+    pub fn push_transient_layer(&mut self, element: impl Into<Element>) -> WidgetId {
+        let id = self.push_layer(element);
+        self.transient.push(id);
+        id
+    }
+
     /// The open layers, bottom to top.
     #[must_use]
     pub fn layers(&self) -> &[WidgetId] {
@@ -266,6 +283,7 @@ impl Ui {
             self.mark_layout(parent);
         }
         self.layers.retain(|&l| l != id);
+        self.transient.retain(|&l| l != id);
         self.remove_subtree(id);
         self.list_stale = true;
     }
@@ -284,6 +302,7 @@ impl Ui {
         self.hover_path.retain(|&h| h != id);
         self.animating.retain(|&a| a != id);
         self.repaint_next.retain(|&a| a != id);
+        self.timers.retain(|&(_, owner, _)| owner != id);
         let Some(node) = self.node_mut(id) else {
             return;
         };
@@ -424,6 +443,7 @@ impl Ui {
     #[must_use]
     pub fn needs_frame(&self) -> bool {
         if self.list_stale
+            || self.timers.iter().any(|&(at, _, _)| at <= self.elapsed)
             || !self.pending_close.is_empty()
             || !self.animating.is_empty()
             || !self.repaint_next.is_empty()
@@ -435,6 +455,41 @@ impl Ui {
             self.node(id)
                 .is_some_and(|n| n.layout_dirty || n.subtree_layout_dirty)
         })
+    }
+
+    /// Tells the UI the time now, since it started, before handling input: widgets read
+    /// it to start transitions and timers. [`Ui::frame`] sets it too. Time never goes
+    /// back; an earlier value is ignored.
+    pub fn set_time(&mut self, elapsed: Duration) {
+        self.elapsed = self.elapsed.max(elapsed);
+    }
+
+    /// When the next timer runs out, as time since the UI started. The application should
+    /// wake by then, call [`Ui::set_time`], and draw if [`Ui::needs_frame`] says so;
+    /// a frame delivers the timers that have run out.
+    #[must_use]
+    pub fn next_timer(&self) -> Option<Duration> {
+        self.timers.iter().map(|&(at, _, _)| at).min()
+    }
+
+    fn fire_timers(&mut self) {
+        let now = self.elapsed;
+        let mut due: Vec<_> = self
+            .timers
+            .iter()
+            .copied()
+            .filter(|&(at, _, _)| at <= now)
+            .collect();
+        if due.is_empty() {
+            return;
+        }
+        self.timers.retain(|&(at, _, _)| at > now);
+        due.sort_by_key(|&(at, _, _)| at);
+        for (_, owner, id) in due {
+            self.dispatch_to(owner, &Event::Timer(id));
+        }
+        self.close_pending_layers();
+        self.apply_focus_change();
     }
 
     /// Whether some widget asked for animation frames.
@@ -483,9 +538,10 @@ impl Ui {
     /// Runs animations, layout and paint as needed, and returns the frame's drawing.
     /// `elapsed` is the time since the UI started, for animations.
     pub fn frame(&mut self, elapsed: Duration) -> (&DisplayList, FrameStats) {
-        self.elapsed = elapsed;
         let mut stats = FrameStats::default();
+        self.set_time(elapsed);
         self.close_pending_layers();
+        self.fire_timers();
         for id in std::mem::take(&mut self.repaint_next) {
             self.mark_paint(id);
         }
@@ -505,12 +561,12 @@ impl Ui {
         // Painting may read signals that layout changed; take any new reports first.
         self.apply_reports();
         for id in self.tops().collect::<Vec<_>>() {
-            self.paint(id, &mut stats);
+            self.paint(id, window, &mut stats);
         }
         if self.list_stale || stats.painted > 0 {
             self.list.clear();
             for id in self.tops().collect::<Vec<_>>() {
-                self.assemble(id);
+                self.assemble(id, window);
             }
             self.list_stale = false;
         }
@@ -609,9 +665,22 @@ impl Ui {
         }
     }
 
-    fn paint(&mut self, id: WidgetId, stats: &mut FrameStats) {
+    /// Paints the dirty widgets of the subtree at `id` that intersect `visible`, the
+    /// window narrowed by every clipping ancestor. Widgets outside it are skipped and stay
+    /// dirty, so they paint when scrolling or a resize brings them into view; assembly
+    /// skips them by the same rule, so their stale drawing never shows. Returns whether
+    /// anything in the subtree is still dirty.
+    fn paint(&mut self, id: WidgetId, visible: Rect, stats: &mut FrameStats) -> bool {
         let Some(node) = self.node_mut(id) else {
-            return;
+            return false;
+        };
+        if node.rect.intersect(visible).is_empty() {
+            return node.paint_dirty || node.subtree_paint_dirty;
+        }
+        let visible = if node.clip {
+            visible.intersect(node.rect)
+        } else {
+            visible
         };
         let descend = node.subtree_paint_dirty;
         node.subtree_paint_dirty = false;
@@ -639,32 +708,41 @@ impl Ui {
         if descend {
             // Painting cannot add or remove widgets, so the child list is stable here.
             let count = self.children(id).len();
+            let mut still_dirty = false;
             for i in 0..count {
                 let child = self.children(id)[i];
-                self.paint(child, stats);
+                still_dirty |= self.paint(child, visible, stats);
             }
+            if still_dirty && let Some(node) = self.node_mut(id) {
+                node.subtree_paint_dirty = true;
+            }
+            return still_dirty;
         }
+        false
     }
 
-    fn assemble(&mut self, id: WidgetId) {
+    fn assemble(&mut self, id: WidgetId, visible: Rect) {
         let mut list = std::mem::take(&mut self.list);
-        self.assemble_into(id, &mut list);
+        self.assemble_into(id, visible, &mut list);
         self.list = list;
     }
 
-    fn assemble_into(&self, id: WidgetId, list: &mut DisplayList) {
+    fn assemble_into(&self, id: WidgetId, visible: Rect, list: &mut DisplayList) {
         let Some(node) = self.node(id) else {
             return;
         };
-        if node.rect.is_empty() {
+        if node.rect.is_empty() || node.rect.intersect(visible).is_empty() {
             return;
         }
         list.extend_from(&node.fragment);
-        if node.clip {
+        let visible = if node.clip {
             list.push_clip(node.rect);
-        }
+            visible.intersect(node.rect)
+        } else {
+            visible
+        };
         for &child in &node.children {
-            self.assemble_into(child, list);
+            self.assemble_into(child, visible, list);
         }
         if node.clip {
             list.pop_clip();
@@ -704,7 +782,10 @@ impl Ui {
     /// The topmost widget at `point`.
     #[must_use]
     pub fn hit_test(&self, point: Point) -> Option<WidgetId> {
-        let tops: Vec<WidgetId> = self.tops().collect();
+        let tops: Vec<WidgetId> = self
+            .tops()
+            .filter(|t| !self.transient.contains(t))
+            .collect();
         tops.iter().rev().find_map(|&top| self.hit_node(top, point))
     }
 
@@ -811,7 +892,13 @@ impl Ui {
         }
         let mut out = Vec::new();
         // With a layer open, Tab stays inside the topmost layer, as in a modal dialog.
-        match self.layers.last() {
+        // Transient layers, such as tooltips, do not count.
+        let top = self
+            .layers
+            .iter()
+            .rev()
+            .find(|l| !self.transient.contains(l));
+        match top {
             Some(&top) => walk(self, top, &mut out),
             None => walk(self, self.root, &mut out),
         }
@@ -836,6 +923,18 @@ impl Ui {
     /// Routes one input event to the widgets. Call [`Ui::needs_frame`] afterwards to know
     /// whether to draw.
     pub fn handle_input(&mut self, input: InputEvent) {
+        let dismisses = matches!(
+            input,
+            InputEvent::PointerButton { pressed: true, .. }
+                | InputEvent::Key { pressed: true, .. }
+                | InputEvent::Scroll(_)
+                | InputEvent::WindowFocusLost
+        );
+        if dismisses {
+            for layer in std::mem::take(&mut self.transient) {
+                self.remove(layer);
+            }
+        }
         match input {
             InputEvent::PointerMove(position) => {
                 self.pointer = Some(position);
@@ -913,7 +1012,14 @@ impl Ui {
                     text,
                     modifiers: self.modifiers,
                 });
-                let handled = self.focus.and_then(|f| self.bubble(f, &event)).is_some();
+                // While a drag holds the pointer, the dragging widget sees keys first, so
+                // Escape can cancel a drag on a widget that takes no focus.
+                let by_capture = self
+                    .capture
+                    .filter(|&c| Some(c) != self.focus)
+                    .is_some_and(|c| self.dispatch_to(c, &event) == Propagation::Stop);
+                let handled =
+                    by_capture || self.focus.and_then(|f| self.bubble(f, &event)).is_some();
                 if !handled && pressed && key == Key::Named(NamedKey::Tab) {
                     self.move_focus(self.modifiers.shift);
                 }
