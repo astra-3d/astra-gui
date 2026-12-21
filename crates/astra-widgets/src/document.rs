@@ -25,6 +25,10 @@ impl RichText {
             ..Default::default()
         })))
     }
+    pub(crate) fn dialog(mut self) -> Self {
+        self.0.dialog = true;
+        self
+    }
     fn block(&mut self) -> &mut Block {
         let Source::Rich(b) = &mut self.0.source else {
             unreachable!()
@@ -383,6 +387,8 @@ struct View {
     offset: f32,
     follow: bool,
     key: Option<(f32, DocumentStyle)>,
+    /// The message of a dialog, which grows with its text.
+    dialog: bool,
 }
 impl View {
     fn new(source: Source) -> Self {
@@ -395,7 +401,22 @@ impl View {
             first: 0,
             offset: 0.,
             key: None,
+            dialog: false,
         }
+    }
+    fn height(&self, cx: &mut MeasureCx<'_>, s: &DocumentStyle) -> f32 {
+        let least = s.bar * 3.;
+        let Source::Rich(block) = &self.source else {
+            return least;
+        };
+        if !self.dialog {
+            return least;
+        }
+        let padding = astra_style::CardStyle::dialog(&cx.styles()).padding;
+        let width = s.dialog_width - padding.left - padding.right;
+        let message = Message::Assistant(block.text.clone());
+        let row = Row::layout(&message, &self.source, cx.fonts(), s, width);
+        row.height.ceil().max(least)
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let r = cx.rect();
@@ -636,9 +657,10 @@ macro_rules! widget {
         impl Widget for $name {
             fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
                 let s = DocumentStyle::resolve(&cx.styles());
+                let height = self.0.height(cx, &s);
                 SizeHint::new(
                     Extent::expanding(0., s.width),
-                    Extent::expanding(0., s.bar * 3.),
+                    Extent::expanding(0., height),
                 )
             }
             fn paint(&mut self, cx: &mut PaintCx<'_>) {

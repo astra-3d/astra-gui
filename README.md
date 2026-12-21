@@ -84,7 +84,7 @@ The bottom panel edits a live terrain graph. The last Contour map node drives th
 
 ![The replica: node library, 3D terrain, node graph and layer panel](docs/images/replica.png)
 
-A working node editor with the look of Hesiod, built only from Astra's public API: 246 node kinds, undo, project files, background evaluation and a 3D viewer. The terrain algorithms are Astra's own. What works and what is missing is listed in the [reference document](docs/hesiod-gui-reference.md#the-working-replica).
+A working node editor with the look of Hesiod, built only from Astra's public API: 246 node kinds that all compute, several graphs in a project, undo, imports and exports, background evaluation, and a 3D and a 2D viewer. The terrain algorithms are Astra's own. What works and what differs is listed in the [reference document](docs/hesiod-gui-reference.md#the-working-replica).
 
 ## Layout
 

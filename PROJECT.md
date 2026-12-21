@@ -167,6 +167,7 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 | 2026-12-21 | Assistive technology acts through the events a user causes: a press is a click on the widget, a step is an arrow key. Only setting a value has an event of its own. | A widget that works with the mouse and the keyboard works here without more code, and a disabled one stays disabled. |
 | 2026-12-21 | The replica targets the June 2026 documentation captures and is a working application instead of a painted mock-up. The reference look's metrics follow those captures. | A picture proves the renderer; an editor that opens, computes, undoes and saves proves the framework. |
 | 2026-12-21 | The replica's terrain algorithms, viewer and shaders are its own and live in the showcase. | Clean room, and terrain is an application's job. |
+| 2026-12-21 | Every node kind of the replica computes, with every setting it shows, and a test keeps it so. Where Hesiod's formula is not visible from outside, Astra chooses its own. | A setting that does nothing makes the replica a picture again. |
 | 2026-12-21 | Ports have a kind and a label. Only the kind decides what connects. | Cards that list their ports need a name for each of several inputs of one kind. |
 | 2026-12-21 | `Dynamic` rebuilds its content when a key changes. | A property panel shows other widgets for each selected node; everything else in the tree stays static. |
 

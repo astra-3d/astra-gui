@@ -1125,6 +1125,26 @@ fn splitter_drag_cancel_collapse_and_keyboard() {
 }
 
 #[test]
+fn a_long_message_makes_its_dialog_taller() {
+    use astra_widgets::Dialog;
+    let height = |text: String| {
+        let show = move |cx: &mut astra_ui::EventCx<'_>| Dialog::message(cx, "Title", &text);
+        let mut u = ui([Button::with_context("Show", show).into()]);
+        u.set_size(Size::new(600., 600.));
+        let owner = child(&u, 0);
+        u.set_focus(Some(owner));
+        key(&mut u, NamedKey::Enter);
+        u.frame(Duration::ZERO);
+        let modal = u.layers()[0];
+        let panel = u.children(modal)[0];
+        u.rect(panel).unwrap().height()
+    };
+    let short = height("One line.".into());
+    let long = height("A line of a longer message.\n\n".repeat(6));
+    assert!(long > short + 60., "{short} {long}");
+}
+
+#[test]
 fn dialogs_restore_focus_and_only_commit_confirmed_edits() {
     use astra_widgets::Dialog;
     let value = signal("Old".to_string());

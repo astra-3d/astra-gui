@@ -170,7 +170,13 @@ impl Dialog {
     }
     /// A title and wrapping message.
     pub fn message(cx: &mut EventCx<'_>, title: &str, text: &str) {
-        Self::show(cx, title, RichText::new(text).into(), Scope::new(), None)
+        Self::show(
+            cx,
+            title,
+            RichText::new(text).dialog().into(),
+            Scope::new(),
+            None,
+        )
     }
     /// An error message.
     pub fn error(cx: &mut EventCx<'_>, message: &str) {
