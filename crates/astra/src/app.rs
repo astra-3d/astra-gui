@@ -7,7 +7,7 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
-use astra_core::{Color, CursorIcon, Point, ScrollDelta, Size};
+use astra_core::{Color, CursorIcon, Point, Rect, ScrollDelta, Size};
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, RenderError, Renderer, WindowSurface};
 use astra_style::{Theme, UiScale};
@@ -166,6 +166,7 @@ fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport,
         report: RunReport::default(),
         error: None,
         scale: 1.0,
+        ime: None,
         started: Instant::now(),
     };
     astra_platform::run(&mut runner)?;
@@ -189,6 +190,26 @@ trait Content {
     fn next_wake(&self) -> Option<Duration>;
     /// The cursor to show.
     fn cursor(&self) -> CursorIcon;
+    /// The caret area, in logical pixels, while a widget takes text input.
+    fn text_input_area(&self) -> Option<Rect>;
+}
+
+/// The operating system's clipboard, for the widget tree. Text it does not accept is kept
+/// here, so copy and paste still work within the application.
+#[derive(Default)]
+struct OsClipboard {
+    os: astra_platform::Clipboard,
+    rejected: Option<String>,
+}
+
+impl astra_ui::Clipboard for OsClipboard {
+    fn text(&mut self) -> Option<String> {
+        self.rejected.clone().or_else(|| self.os.text())
+    }
+
+    fn set_text(&mut self, text: &str) {
+        self.rejected = (!self.os.set_text(text)).then(|| text.to_owned());
+    }
 }
 
 struct PaintFn<F> {
@@ -222,6 +243,10 @@ impl<F: FnMut(&mut DisplayList, Size)> Content for PaintFn<F> {
     fn cursor(&self) -> CursorIcon {
         CursorIcon::Default
     }
+
+    fn text_input_area(&self) -> Option<Rect> {
+        None
+    }
 }
 
 type RootFn = Box<dyn FnOnce() -> Element>;
@@ -249,7 +274,9 @@ impl UiContent {
                 .unwrap_or_else(FontSystem::new);
             let root = root.take().expect("root is built once");
             let theme = theme.take().map(|t| *t).unwrap_or_default();
-            *self = UiContent::Running(Box::new(Ui::with_theme(fonts, theme, root())));
+            let mut ui = Box::new(Ui::with_theme(fonts, theme, root()));
+            ui.set_clipboard(Box::new(OsClipboard::default()));
+            *self = UiContent::Running(ui);
         }
         match self {
             UiContent::Running(ui) => ui,
@@ -301,6 +328,13 @@ impl Content for UiContent {
             UiContent::Starting { .. } => CursorIcon::Default,
         }
     }
+
+    fn text_input_area(&self) -> Option<Rect> {
+        match self {
+            UiContent::Running(ui) => ui.text_input_area(),
+            UiContent::Starting { .. } => None,
+        }
+    }
 }
 
 struct State {
@@ -319,6 +353,9 @@ struct Runner<C> {
     /// Physical pixels per logical pixel, including the user's UI scale.
     scale: f32,
     started: Instant,
+    /// The caret area last given to the input method, in physical pixels; `None` while
+    /// input methods are off.
+    ime: Option<Rect>,
 }
 
 impl<C: Content> Runner<C> {
@@ -397,7 +434,38 @@ impl<C: Content> Runner<C> {
         if self.content.animating() {
             state.window.request_redraw();
         }
+        // Layout may have moved the caret.
+        self.sync_ime();
         Ok(())
+    }
+
+    /// Turns input methods on while a widget takes text input, and keeps their candidate
+    /// window by its caret.
+    fn sync_ime(&mut self) {
+        let Some(state) = &self.state else {
+            return;
+        };
+        let scale = self.scale;
+        let area = self.content.text_input_area().map(|a| {
+            Rect::new(
+                a.min.x * scale,
+                a.min.y * scale,
+                a.max.x * scale,
+                a.max.y * scale,
+            )
+        });
+        if area == self.ime {
+            return;
+        }
+        match (self.ime, area) {
+            (None, Some(_)) => state.window.set_ime_allowed(true),
+            (Some(_), None) => state.window.set_ime_allowed(false),
+            _ => {}
+        }
+        if let Some(area) = area {
+            state.window.set_ime_cursor_area(area);
+        }
+        self.ime = area;
     }
 
     fn input(&mut self, input: InputEvent) {
@@ -414,6 +482,7 @@ impl<C: Content> Runner<C> {
         if new_cursor != cursor {
             state.window.set_cursor(new_cursor);
         }
+        self.sync_ime();
     }
 }
 
@@ -501,6 +570,7 @@ impl<C: Content> Application for Runner<C> {
                 text,
             }),
             WindowEvent::Modifiers(m) => self.input(InputEvent::Modifiers(m)),
+            WindowEvent::Ime(ime) => self.input(InputEvent::Ime(ime)),
             WindowEvent::Focused(false) => self.input(InputEvent::WindowFocusLost),
             _ => {}
         }

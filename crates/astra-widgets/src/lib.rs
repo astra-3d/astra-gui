@@ -42,6 +42,7 @@ mod label;
 mod painter;
 mod scroll;
 mod slider;
+mod text_field;
 mod toggle;
 mod tooltip;
 
@@ -54,5 +55,6 @@ pub use label::Label;
 pub use painter::Painter;
 pub use scroll::ScrollArea;
 pub use slider::Slider;
+pub use text_field::TextField;
 pub use toggle::Toggle;
 pub use tooltip::Tooltip;

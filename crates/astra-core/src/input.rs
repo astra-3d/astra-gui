@@ -161,3 +161,24 @@ pub enum CursorIcon {
     /// Busy, but still interactive.
     Progress,
 }
+
+/// What an input method editor (IME) reports while the user composes text, for example
+/// Japanese from its reading or an accented letter from a dead key.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ImeEvent {
+    /// The input method became active for the focused text field.
+    Enabled,
+    /// Text being composed, shown at the caret but not yet entered. `cursor` is the
+    /// method's selection within it, as byte offsets, if it gave one. Empty text ends
+    /// the composition without entering anything.
+    Preedit {
+        /// The text being composed.
+        text: String,
+        /// The method's caret or selection within `text`, as byte offsets.
+        cursor: Option<(usize, usize)>,
+    },
+    /// Text the user finished composing, to insert in place of the composition.
+    Commit(String),
+    /// The input method was turned off.
+    Disabled,
+}

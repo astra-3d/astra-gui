@@ -7,8 +7,8 @@ use astra::reactive::signal;
 use astra::style::TextRole;
 use astra::ui::Element;
 use astra::widgets::{
-    Button, CheckBox, ComboBox, Flex, Label, Panel, PanelKind, ScrollArea, Section, Slider, Toggle,
-    Tooltip,
+    Button, CheckBox, ComboBox, Flex, Label, Panel, PanelKind, ScrollArea, Section, Slider,
+    TextField, Toggle, Tooltip,
 };
 
 const MIX: [&str; 4] = ["replace", "add", "max", "min"];
@@ -23,7 +23,7 @@ pub fn root() -> Element {
     };
     let columns = Flex::row().spacing(16.0).with([
         column(vec![buttons(), checks(), toggles()]),
-        column(vec![combos(), sliders()]),
+        column(vec![combos(), sliders(), fields()]),
         column(vec![scrolling()]),
     ]);
     Element::new(Panel::new(PanelKind::Base)).child(
@@ -89,6 +89,18 @@ fn sliders() -> Element {
             .precision(0)
             .into(),
         Slider::new("Disabled", signal(0.5), 0.0..=1.0)
+            .disabled(true)
+            .into(),
+    ])
+}
+
+fn fields() -> Element {
+    Section::new("Text fields").with([
+        TextField::new(signal("Thermal erosion".to_owned())).into(),
+        TextField::new(signal(String::new()))
+            .placeholder("Search nodes")
+            .into(),
+        TextField::new(signal("Disabled".to_owned()))
             .disabled(true)
             .into(),
     ])

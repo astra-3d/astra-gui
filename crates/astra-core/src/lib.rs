@@ -26,7 +26,7 @@ pub use color::Color;
 pub use easing::Easing;
 pub use font::{FontFamily, FontStyle, FontWeight, LineHeight, TextAlign, TextStyle};
 pub use geometry::{CornerRadii, Insets, Point, Rect, Size, Vec2};
-pub use input::{CursorIcon, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
+pub use input::{CursorIcon, ImeEvent, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
 
 /// Linearly interpolates from `a` to `b`.
 ///

@@ -228,6 +228,7 @@ impl Widget for Slider {
             Event::PointerDown {
                 button: PointerButton::Primary,
                 position,
+                ..
             } => {
                 self.drag_start = Some(self.value.get_untracked());
                 self.set_from_x(cx, position.x);

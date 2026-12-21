@@ -25,7 +25,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use astra_core::{CursorIcon, Key, Modifiers, NamedKey, Point, PointerButton, ScrollDelta, Size};
+use astra_core::{
+    CursorIcon, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect, ScrollDelta, Size,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
@@ -117,6 +119,9 @@ pub enum WindowEvent {
     },
     /// The set of held modifier keys changed.
     Modifiers(Modifiers),
+    /// The input method composed or entered text. Arrives only while input methods are
+    /// allowed with [`Window::set_ime_allowed`].
+    Ime(ImeEvent),
 }
 
 /// The application's side of the event loop.
@@ -255,6 +260,22 @@ impl Window {
         self.0.set_title(title);
     }
 
+    /// Allows or stops input method editors for this window. Allow them while a text
+    /// field has focus; [`WindowEvent::Ime`] then replaces plain key text where an input
+    /// method composes.
+    pub fn set_ime_allowed(&self, allowed: bool) {
+        self.0.set_ime_allowed(allowed);
+    }
+
+    /// Tells the input method where the caret is, in physical pixels from the content
+    /// area's top-left corner, so its candidate window opens beside it.
+    pub fn set_ime_cursor_area(&self, area: Rect) {
+        self.0.set_ime_cursor_area(
+            winit::dpi::PhysicalPosition::new(f64::from(area.min.x), f64::from(area.min.y)),
+            winit::dpi::PhysicalSize::new(f64::from(area.width()), f64::from(area.height())),
+        );
+    }
+
     /// Changes the shape of the mouse cursor over the window.
     pub fn set_cursor(&self, icon: CursorIcon) {
         use winit::window::CursorIcon as C;
@@ -298,6 +319,53 @@ impl fmt::Display for PlatformError {
 }
 
 impl std::error::Error for PlatformError {}
+
+/// The operating system's clipboard, for plain text.
+///
+/// Opened on first use. Where the clipboard is unavailable (no display server, a sandbox
+/// that forbids it) reads return `None` and writes report failure.
+#[derive(Default)]
+pub struct Clipboard {
+    inner: Option<arboard::Clipboard>,
+    failed: bool,
+}
+
+impl fmt::Debug for Clipboard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Clipboard")
+            .field("open", &self.inner.is_some())
+            .finish()
+    }
+}
+
+impl Clipboard {
+    /// A clipboard handle; nothing is opened until it is used.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn open(&mut self) -> Option<&mut arboard::Clipboard> {
+        if self.inner.is_none() && !self.failed {
+            match arboard::Clipboard::new() {
+                Ok(c) => self.inner = Some(c),
+                Err(_) => self.failed = true,
+            }
+        }
+        self.inner.as_mut()
+    }
+
+    /// The clipboard's text, if it holds text.
+    pub fn text(&mut self) -> Option<String> {
+        self.open()?.get_text().ok()
+    }
+
+    /// Puts `text` on the clipboard. Returns false if the clipboard is unavailable.
+    pub fn set_text(&mut self, text: &str) -> bool {
+        self.open()
+            .is_some_and(|c| c.set_text(text.to_owned()).is_ok())
+    }
+}
 
 /// Runs the event loop on the current thread until [`Platform::exit`] is called. The
 /// application is borrowed, so its state can be inspected after the loop ends.
@@ -404,6 +472,12 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
                     logo: state.super_key(),
                 })
             }
+            W::Ime(ime) => WindowEvent::Ime(match ime {
+                winit::event::Ime::Enabled => ImeEvent::Enabled,
+                winit::event::Ime::Preedit(text, cursor) => ImeEvent::Preedit { text, cursor },
+                winit::event::Ime::Commit(text) => ImeEvent::Commit(text),
+                winit::event::Ime::Disabled => ImeEvent::Disabled,
+            }),
             _ => return,
         };
         let platform = Platform {

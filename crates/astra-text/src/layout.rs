@@ -11,7 +11,7 @@ use crate::LayoutOptions;
 /// the text, style or width changes; the display list shares it by `Arc`, so drawing it
 /// again costs nothing to set up.
 pub struct TextLayout {
-    inner: parley::Layout<()>,
+    pub(crate) inner: parley::Layout<()>,
     size: Size,
     first_baseline: f32,
 }

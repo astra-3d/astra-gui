@@ -87,6 +87,14 @@ pub struct FrameStats {
     pub animated: usize,
 }
 
+/// Presses of one button closer together than this count as a double or triple click.
+/// Windows' default; macOS and Linux desktops use about the same.
+pub const MULTI_CLICK_TIME: Duration = Duration::from_millis(500);
+
+/// How far, in logical pixels along each axis, the pointer may move between the presses
+/// of a double click.
+pub const MULTI_CLICK_DISTANCE: f32 = 4.0;
+
 /// A tree of widgets and everything needed to run it: layout, painting, input routing,
 /// focus, hover, pointer capture, animation and overlay layers.
 ///
@@ -122,6 +130,11 @@ pub struct Ui {
     /// Running timers: when each runs out, whose it is, and its id.
     pub(crate) timers: Vec<(Duration, WidgetId, crate::event::TimerId)>,
     pub(crate) next_timer_id: u64,
+    /// The last press: when, where, which button and how many in the series.
+    last_click: Option<(Duration, Point, PointerButton, u8)>,
+    pub(crate) clipboard: Box<dyn crate::Clipboard>,
+    /// The focused widget's caret area while it takes text input, for the input method.
+    pub(crate) text_input: Option<(WidgetId, Rect)>,
     pub(crate) cursor: CursorIcon,
     pub(crate) elapsed: Duration,
     list: DisplayList,
@@ -163,6 +176,9 @@ impl Ui {
             transient: Vec::new(),
             timers: Vec::new(),
             next_timer_id: 0,
+            last_click: None,
+            clipboard: Box::new(crate::MemoryClipboard::default()),
+            text_input: None,
             cursor: CursorIcon::Default,
             elapsed: Duration::ZERO,
             list: DisplayList::new(),
@@ -455,6 +471,41 @@ impl Ui {
             self.node(id)
                 .is_some_and(|n| n.layout_dirty || n.subtree_layout_dirty)
         })
+    }
+
+    /// Counts a press toward a double or triple click: the same button again within
+    /// [`MULTI_CLICK_TIME`] and [`MULTI_CLICK_DISTANCE`] of the last press.
+    fn count_click(&mut self, position: Point, button: PointerButton) -> u8 {
+        let now = self.elapsed;
+        let clicks = match self.last_click {
+            Some((at, p, b, n))
+                if b == button
+                    && now.saturating_sub(at) <= MULTI_CLICK_TIME
+                    && (p.x - position.x).abs() <= MULTI_CLICK_DISTANCE
+                    && (p.y - position.y).abs() <= MULTI_CLICK_DISTANCE =>
+            {
+                n.saturating_add(1)
+            }
+            _ => 1,
+        };
+        self.last_click = Some((now, position, button, clicks));
+        clicks
+    }
+
+    /// Uses `clipboard` for copy and paste, instead of the in-memory one a `Ui` starts
+    /// with. The application runner installs the operating system's clipboard.
+    pub fn set_clipboard(&mut self, clipboard: Box<dyn crate::Clipboard>) {
+        self.clipboard = clipboard;
+    }
+
+    /// The caret area of the focused widget while it takes text input, in logical
+    /// pixels: allow input methods while this is `Some`, and open their candidate window
+    /// by the area.
+    #[must_use]
+    pub fn text_input_area(&self) -> Option<Rect> {
+        self.text_input
+            .filter(|&(owner, _)| Some(owner) == self.focus)
+            .map(|(_, area)| area)
     }
 
     /// Tells the UI the time now, since it started, before handling input: widgets read
@@ -868,6 +919,9 @@ impl Ui {
         if let Some(old) = self.focus.take() {
             self.mark_paint(old);
             self.dispatch_to(old, &Event::FocusOut);
+            if self.text_input.is_some_and(|(owner, _)| owner == old) {
+                self.text_input = None;
+            }
         }
         self.focus = next;
         if let Some(new) = next {
@@ -973,7 +1027,15 @@ impl Ui {
                             self.pending_focus = Some(focusable);
                         }
                     }
-                    let handler = self.bubble(target, &Event::PointerDown { position, button });
+                    let clicks = self.count_click(position, button);
+                    let handler = self.bubble(
+                        target,
+                        &Event::PointerDown {
+                            position,
+                            button,
+                            clicks,
+                        },
+                    );
                     if self.capture.is_none() {
                         self.capture = handler;
                         if let Some(h) = handler {
@@ -1025,6 +1087,11 @@ impl Ui {
                 }
             }
             InputEvent::Modifiers(modifiers) => self.modifiers = modifiers,
+            InputEvent::Ime(ime) => {
+                if let Some(focus) = self.focus {
+                    self.bubble(focus, &Event::Ime(ime));
+                }
+            }
             InputEvent::WindowFocusLost => {
                 self.modifiers = Modifiers::NONE;
                 if let Some(captured) = self.capture.take() {

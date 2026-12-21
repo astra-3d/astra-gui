@@ -159,6 +159,12 @@ pub struct Motion {
     /// How long the pointer rests on a widget before its tooltip shows. A wait, not an
     /// animation, so [`Motion::NONE`] keeps it.
     pub tooltip_delay: Duration,
+    /// How long a text caret stays shown, then hidden, while it blinks. Zero keeps it
+    /// shown, as [`Motion::NONE`] does.
+    pub caret_blink: Duration,
+    /// How long after the last keystroke or click a caret keeps blinking before it stays
+    /// shown, so an idle text field wakes nothing.
+    pub caret_blink_timeout: Duration,
 }
 
 impl Default for Motion {
@@ -169,6 +175,10 @@ impl Default for Motion {
             easing: Easing::EaseOut,
             // Qt's default wake-up delay for tooltips.
             tooltip_delay: Duration::from_millis(700),
+            // Half of Qt's default cursor flash time, 1000 ms per cycle.
+            caret_blink: Duration::from_millis(500),
+            // GTK's default.
+            caret_blink_timeout: Duration::from_secs(10),
         }
     }
 }
@@ -181,6 +191,8 @@ impl Motion {
         normal: Duration::ZERO,
         easing: Easing::Linear,
         tooltip_delay: Duration::from_millis(700),
+        caret_blink: Duration::ZERO,
+        caret_blink_timeout: Duration::ZERO,
     };
 }
 

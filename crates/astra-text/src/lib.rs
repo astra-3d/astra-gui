@@ -33,10 +33,12 @@
 //! assert!(label.size().width > 0.0);
 //! ```
 
+mod editing;
 mod fonts;
 mod layout;
 mod raster;
 
+pub use editing::{Movement, TextEditor};
 pub use fonts::{FontSystem, LayoutOptions};
 pub use layout::{GlyphRun, PositionedGlyph, RunFont, TextLayout};
 pub use raster::{GlyphKey, GlyphPlacement, GlyphRasterizer, SUBPIXEL_STEPS};

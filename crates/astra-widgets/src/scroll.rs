@@ -333,6 +333,7 @@ impl Widget for ScrollBar {
             Event::PointerDown {
                 button: PointerButton::Primary,
                 position,
+                ..
             } => {
                 let current = offset.get_untracked().clamp(0.0, extents.max_offset());
                 let thumb = self.thumb(bar, extents, current, &style);

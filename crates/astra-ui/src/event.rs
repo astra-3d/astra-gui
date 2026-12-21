@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use astra_core::{Key, Modifiers, Point, PointerButton, ScrollDelta};
+use astra_core::{ImeEvent, Key, Modifiers, Point, PointerButton, ScrollDelta};
 
 /// An event delivered to a widget.
 #[derive(Clone, Debug, PartialEq)]
@@ -20,6 +20,9 @@ pub enum Event {
         position: Point,
         /// Which button.
         button: PointerButton,
+        /// 1 for a single click, 2 for a double click, 3 for a triple click and so on:
+        /// presses of the same button in quick succession at nearly the same place.
+        clicks: u8,
     },
     /// A pointer button was released. Sent to the widget that handled the press.
     PointerUp {
@@ -51,6 +54,8 @@ pub enum Event {
         /// Time since the UI was created.
         elapsed: Duration,
     },
+    /// The input method composed or entered text. Sent to the focused widget.
+    Ime(ImeEvent),
     /// A timer the widget started with [`EventCx::start_timer`](crate::EventCx::start_timer)
     /// has run out.
     Timer(TimerId),
@@ -120,6 +125,8 @@ pub enum InputEvent {
     },
     /// The held modifiers changed.
     Modifiers(Modifiers),
+    /// The input method composed or entered text.
+    Ime(ImeEvent),
     /// The window lost keyboard focus: held keys and buttons are forgotten.
     WindowFocusLost,
 }

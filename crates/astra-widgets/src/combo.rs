@@ -219,6 +219,7 @@ impl Widget for ComboBox {
             Event::PointerDown {
                 button: PointerButton::Primary,
                 position,
+                ..
             } if self.box_rect(cx.rect()).contains(*position) => {
                 self.open(cx);
                 Propagation::Stop

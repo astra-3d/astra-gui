@@ -11,5 +11,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["wayland-data-control"] }
 astra-core.workspace = true
 winit = "0.30.13"

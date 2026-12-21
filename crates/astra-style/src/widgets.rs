@@ -331,6 +331,79 @@ impl ComboStyle {
     }
 }
 
+/// How a single-line text field looks.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TextFieldStyle {
+    /// The box.
+    pub frame: FrameStyle,
+    /// Text font.
+    pub text: TextStyle,
+    /// Text colour.
+    pub text_color: Color,
+    /// Colour of the hint shown while the field is empty.
+    pub placeholder_color: Color,
+    /// From the box's left and right edges to the text.
+    pub text_inset: f32,
+    /// Behind selected text.
+    pub selection: Color,
+    /// Selected text.
+    pub selected_text_color: Color,
+    /// The caret.
+    pub caret: Color,
+    /// Caret width.
+    pub caret_width: f32,
+    /// Underline of text an input method is composing.
+    pub composition_underline: Color,
+    /// Preferred height.
+    pub height: f32,
+}
+
+impl TextFieldStyle {
+    /// The default text field. A selection shows in a quieter tone while the field is not
+    /// focused.
+    #[must_use]
+    pub fn resolve(styles: &Styles, state: Interaction) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let text_color = if state.disabled {
+            p.text_disabled
+        } else {
+            p.anchors.text
+        };
+        // A field takes text, so it does not darken while pressed.
+        let frame = FrameStyle::control(
+            styles,
+            Interaction {
+                pressed: false,
+                ..state
+            },
+        );
+        let (selection, selected_text_color) = if state.focused {
+            (p.anchors.accent, p.on_accent)
+        } else {
+            // Kept but inactive, as Qt shows a selection in an unfocused field.
+            (p.anchors.accent.mix(p.field, 0.6), text_color)
+        };
+        Self {
+            frame,
+            text: styles.theme.typography.body.clone(),
+            text_color,
+            placeholder_color: if state.disabled {
+                p.text_disabled
+            } else {
+                p.anchors.text_muted
+            },
+            // As the combo box's value, so values line up down a panel.
+            text_inset: 5.0,
+            selection,
+            selected_text_color,
+            caret: p.anchors.text,
+            caret_width: 1.0,
+            composition_underline: text_color,
+            height: m.combo_height,
+        }
+    }
+}
+
 /// How a popup list looks: a combo box's options, and later menus.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PopupStyle {

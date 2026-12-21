@@ -70,7 +70,7 @@ The `Ui` has a clock, set by the runner before each input (`Ui::set_time`) and b
 
 `Ui::semantics` lists every widget with its role, label, rectangle, depth and focus state: the shape the accessibility bridge will consume in M8.
 
-**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, sleeps until the next timer otherwise (`Platform::wake_at` from `Application::about_to_wait`), and updates the window's cursor.
+**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, sleeps until the next timer otherwise (`Platform::wake_at` from `Application::about_to_wait`), and updates the window's cursor. It gives the `Ui` the system clipboard, and allows input methods while the focused widget declares a caret area (`EventCx::set_text_input`), placing their candidate window by it.
 
 ## Styling model
 
@@ -160,7 +160,7 @@ What a custom title bar means per platform is decided in M5. The reference appli
 
 ## Accessibility and input methods
 
-Each widget exposes a semantic role, name, value and state from M3, even before a platform bridge exists, so the tree does not need to be redesigned for it. The bridge to platform accessibility APIs and full IME support land in M8.
+Each widget exposes a semantic role, name, value and state from M3, even before a platform bridge exists, so the tree does not need to be redesigned for it. The text field composes through input methods already; the bridge to platform accessibility APIs, and testing input methods on each platform, land in M8.
 
 ## Errors and unsafe
 

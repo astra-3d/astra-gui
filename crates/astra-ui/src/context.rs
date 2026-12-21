@@ -242,6 +242,24 @@ impl EventCx<'_> {
         self.ui.pointer
     }
 
+    /// The clipboard's text, if it holds text.
+    pub fn clipboard_text(&mut self) -> Option<String> {
+        self.ui.clipboard.text()
+    }
+
+    /// Puts `text` on the clipboard.
+    pub fn set_clipboard_text(&mut self, text: &str) {
+        self.ui.clipboard.set_text(text);
+    }
+
+    /// Declares that the widget takes text input, with its caret at `area` in window
+    /// coordinates, or with `None` that it no longer does. Only the focused widget's
+    /// declaration counts, and it lapses when the widget loses focus. The runner allows
+    /// input methods while one is in effect and places their candidate window by `area`.
+    pub fn set_text_input(&mut self, area: Option<astra_core::Rect>) {
+        self.ui.text_input = area.map(|a| (self.id, a));
+    }
+
     /// Whether some widget holds the pointer for a press or drag.
     #[must_use]
     pub fn is_pointer_captured(&self) -> bool {
