@@ -37,7 +37,7 @@ pub struct Styles {
 
 impl Styles {
     /// Whether controls are drawn in Astra's own design.
-    fn is_astra(&self) -> bool {
+    pub(crate) fn is_astra(&self) -> bool {
         self.theme.look == Look::Astra
     }
 
@@ -1143,6 +1143,8 @@ pub struct NumberFieldStyle {
     pub row: SliderStyle,
     /// Preferred space for the editable part of the row.
     pub number_width: f32,
+    /// Step buttons show open chevrons of this size instead of outlined triangles.
+    pub chevrons: Option<f32>,
     /// Outline for a rejected draft.
     pub invalid: Color,
 }
@@ -1153,6 +1155,7 @@ impl NumberFieldStyle {
         row.frame = TextFieldStyle::resolve(styles, state).frame;
         Self {
             number_width: row.height * 3.,
+            chevrons: styles.is_astra().then_some(styles.theme.metrics.icon_size),
             row,
             invalid: styles.palette.warning,
         }

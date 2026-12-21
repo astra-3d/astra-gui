@@ -29,6 +29,10 @@ pub struct TreeStyle {
     pub focus: Color,
     /// How strongly a tinted item colours its own row and the rows below it.
     pub tint: (f32, f32),
+    /// Diameter of a dot in the item's colour before its text, instead of coloured rows.
+    pub dot: Option<f32>,
+    /// Fold markers are open chevrons instead of solid triangles.
+    pub chevrons: bool,
 }
 impl TreeStyle {
     /// Resolve for the current theme.
@@ -55,6 +59,8 @@ impl TreeStyle {
             selection: a.accent.with_alpha(if reference { 0.55 } else { 0.22 }),
             focus: a.accent,
             tint: (0.5, 0.15),
+            dot: (!reference).then_some(8.),
+            chevrons: !reference,
         }
     }
 }

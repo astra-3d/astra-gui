@@ -257,3 +257,57 @@ mod tests {
         assert!(other.background.a < 0.2);
     }
 }
+
+/// Strips and gaps between the parts of a window: tool rails, status bars, tabs over their
+/// pages, and splitters.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShellStyle {
+    /// Behind a tool rail or a status bar.
+    pub background: Color,
+    /// Outline of a strip; transparent for none.
+    pub border: Color,
+    /// Outline width.
+    pub border_width: f32,
+    /// Corner radius of a strip.
+    pub radius: f32,
+    /// From the ends of a tool rail to its first and last tool.
+    pub rail_inset: f32,
+    /// Between a row of tabs and the page below.
+    pub tab_gap: f32,
+    /// Between the panes of a splitter.
+    pub splitter_gap: f32,
+    /// Length and thickness of the handle in the middle of a splitter. `None` draws a line
+    /// along the whole gap.
+    pub handle: Option<(f32, f32)>,
+}
+
+impl ShellStyle {
+    /// Resolve for the current theme.
+    #[must_use]
+    pub fn resolve(styles: &Styles) -> Self {
+        let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let base = Self {
+            background: p.anchors.surface,
+            border: Color::TRANSPARENT,
+            border_width: m.border_width,
+            radius: 0.,
+            rail_inset: 0.,
+            tab_gap: 0.,
+            splitter_gap: m.row_spacing,
+            handle: None,
+        };
+        if !styles.is_astra() {
+            return base;
+        }
+        // Everything between cards is a card or an even gap.
+        Self {
+            border: p.separator,
+            radius: m.control_radius + 2.,
+            rail_inset: m.row_spacing,
+            tab_gap: m.row_spacing + 2.,
+            splitter_gap: m.row_spacing * 2.,
+            handle: Some((m.control_height, m.focus_ring_width)),
+            ..base
+        }
+    }
+}

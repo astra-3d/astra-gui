@@ -285,7 +285,7 @@ impl Widget for TreeView {
             let area = Self::row_rect(rect, index, &style);
             let mut fill = area;
             fill.min.x = (area.x() + depth * style.indent).min(area.max.x);
-            if let Some((color, amount)) = row.fill {
+            if let (Some((color, amount)), None) = (row.fill, style.dot) {
                 let color = styles.palette.anchors.surface.mix(color, amount);
                 cx.list().fill_rounded_rect(fill, style.radius, color);
             }
@@ -305,6 +305,17 @@ impl Widget for TreeView {
             if let Some(open) = row.open {
                 let (w, h) = style.arrow_size;
                 let c = Point::new(fill.x() - style.indent * 0.5, area.center().y);
+                if style.chevrons {
+                    let icon = if open {
+                        crate::Icon::CHEVRON_DOWN
+                    } else {
+                        crate::Icon::CHEVRON_RIGHT
+                    };
+                    let size = styles.theme.metrics.icon_size;
+                    let area = Rect::from_xywh(c.x - size / 2., c.y - size / 2., size, size);
+                    icon.paint(cx.list(), area, style.arrow);
+                }
+                let h = if style.chevrons { 0. } else { h };
                 // A solid triangle, one row of pixels at a time.
                 for i in 0..h as usize {
                     let (i, half) = (i as f32, w / 2. - i as f32);
@@ -326,7 +337,15 @@ impl Widget for TreeView {
                     cx.list().fill_rect(bar, style.arrow);
                 }
             }
-            let x = fill.x() + style.text_inset;
+            let mut x = fill.x() + style.text_inset;
+            // Only the item that brings a colour shows it, not the rows below.
+            if let (Some((color, amount)), Some(dot)) = (row.fill, style.dot)
+                && amount == style.tint.0
+            {
+                let place = Rect::from_xywh(x, area.center().y - dot / 2., dot, dot);
+                cx.list().fill_rounded_rect(place, dot / 2., color);
+                x += dot + style.text_inset + 2.;
+            }
             let text =
                 row.cache
                     .get_elided(cx.fonts(), &row.text, &style.text, (area.max.x - x).max(0.));

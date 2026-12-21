@@ -325,6 +325,16 @@ impl Widget for NumberField {
                     frame.border,
                 );
                 let c = button.center();
+                if let Some(size) = s.chevrons {
+                    let icon = if side < 0. {
+                        crate::Icon::CHEVRON_LEFT
+                    } else {
+                        crate::Icon::CHEVRON_RIGHT
+                    };
+                    let area = Rect::from_xywh(c.x - size / 2., c.y - size / 2., size, size);
+                    icon.paint(cx.list(), area, row.label_color);
+                    continue;
+                }
                 let (w, h) = (row.text.size * 0.36, row.text.size * 0.33);
                 let points = [
                     Point::new(c.x + side * w, c.y),

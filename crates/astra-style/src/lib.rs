@@ -40,7 +40,7 @@ mod theme;
 mod tree;
 mod widgets;
 
-pub use chrome::{IconButtonStyle, NavItemStyle, TitleBarStyle, WindowButtonStyle};
+pub use chrome::{IconButtonStyle, NavItemStyle, ShellStyle, TitleBarStyle, WindowButtonStyle};
 pub use palette::{Palette, name_color};
 pub use scale::{Sanitized, UiScale};
 pub use settings::SettingsStyle;

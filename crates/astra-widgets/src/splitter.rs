@@ -3,6 +3,7 @@ use crate::Prop;
 use astra_core::{CursorIcon, NamedKey, Point, PointerButton, Rect};
 use astra_layout::{Axis, Extent, SizeHint};
 use astra_reactive::Signal;
+use astra_style::ShellStyle;
 use astra_ui::{ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 use std::{cell::Cell, rc::Rc};
 
@@ -93,7 +94,7 @@ impl Widget for Splitter {
         }
         let horizontal = self.axis == Axis::Horizontal;
         let length = if horizontal { r.width() } else { r.height() };
-        let gap = cx.styles().theme.metrics.row_spacing.min(length);
+        let gap = ShellStyle::resolve(&cx.styles()).splitter_gap.min(length);
         let space = length - gap;
         let max = (space - self.minimum.1).max(0.);
         let min = self.minimum.0.min(max);
@@ -160,6 +161,17 @@ impl Widget for Grip {
                 Point::new(r.max.x, r.center().y),
             )
         };
+        if let Some((length, width)) = ShellStyle::resolve(&s).handle {
+            let c = r.center();
+            let (w, h) = if self.axis == Axis::Horizontal {
+                (width, length.min(r.height()))
+            } else {
+                (length.min(r.width()), width)
+            };
+            let handle = Rect::from_xywh(c.x - w / 2., c.y - h / 2., w, h);
+            cx.list().fill_rounded_rect(handle, width / 2., color);
+            return;
+        }
         cx.list().line(a, b, s.theme.metrics.border_width, color);
     }
     fn event(&mut self, cx: &mut EventCx<'_>, e: &Event) -> Propagation {

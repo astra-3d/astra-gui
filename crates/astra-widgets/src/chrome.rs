@@ -3,7 +3,7 @@ use crate::{Dropdown, Flex, Label, MenuEntry, NavItem, Prop, TextCache, common::
 use astra_core::{Insets, NamedKey, PointerButton, Rect};
 use astra_layout::{Align, Extent, SizeHint};
 use astra_reactive::{Signal, memo};
-use astra_style::{PopupStyle, TextRole};
+use astra_style::{PopupStyle, ShellStyle, TextRole};
 use astra_ui::{
     AccessRange, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
     Role, Widget,
@@ -133,6 +133,7 @@ impl Widget for ToolRail {
     }
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
         let m = cx.styles().theme.metrics;
+        let inset = ShellStyle::resolve(&cx.styles()).rail_inset;
         SizeHint::new(
             Extent::fixed(m.icon_button_size + m.spacing),
             Extent::expanding(
@@ -142,13 +143,26 @@ impl Widget for ToolRail {
                     .copied()
                     .unwrap_or_default()
                     .height
-                    .preferred,
+                    .preferred
+                    + 2. * inset,
             ),
         )
     }
-    fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        surface(cx)
+    fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
+        let inset = ShellStyle::resolve(&cx.styles()).rail_inset;
+        cx.place_child(0, cx.rect().inset(Insets::symmetric(0., inset)));
     }
+    fn paint(&mut self, cx: &mut PaintCx<'_>) {
+        strip(cx)
+    }
+}
+/// A tool rail's or a status bar's own surface.
+fn strip(cx: &mut PaintCx<'_>) {
+    let s = ShellStyle::resolve(&cx.styles());
+    let r = cx.rect();
+    let border = astra_render::Border::new(s.border_width, s.border);
+    cx.list()
+        .rounded_rect(r, s.radius, s.background, (s.radius > 0.).then_some(border));
 }
 fn surface(cx: &mut PaintCx<'_>) {
     let r = cx.rect();
@@ -193,7 +207,7 @@ impl Widget for StatusBar {
         );
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        surface(cx)
+        strip(cx)
     }
 }
 
@@ -235,6 +249,7 @@ impl Tabs {
 struct Pages(Signal<usize>);
 impl Widget for Pages {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
+        let gap = ShellStyle::resolve(&cx.styles()).tab_gap;
         let hint = cx
             .child_hints()
             .get(self.0.get())
@@ -242,13 +257,16 @@ impl Widget for Pages {
             .unwrap_or_default();
         SizeHint::new(
             Extent::expanding(0., hint.width.preferred),
-            Extent::expanding(0., hint.height.preferred),
+            Extent::expanding(0., gap + hint.height.preferred),
         )
     }
     fn arrange(&mut self, cx: &mut ArrangeCx<'_>) {
         let page = self.0.get();
+        let mut area = cx.rect();
+        let gap = ShellStyle::resolve(&cx.styles()).tab_gap;
+        area.min.y = (area.min.y + gap).min(area.max.y);
         for i in 0..cx.child_count() {
-            cx.place_child(i, if i == page { cx.rect() } else { Rect::ZERO });
+            cx.place_child(i, if i == page { area } else { Rect::ZERO });
         }
     }
 }
@@ -445,7 +463,7 @@ pub struct SplashScreen;
 impl SplashScreen {
     /// Use as a root or layer while loading.
     pub fn view(title: impl Into<Prop<String>>, progress: impl Into<Prop<f32>>) -> Element {
-        Element::new(Self).child(Flex::column().main_align(Align::Center).with([
+        Element::new(Self).child(Flex::column().main_align(Align::Center).spacing(8.).with([
             Label::new(title).role(TextRole::Title).into(),
             ProgressBar::new(progress).into(),
         ]))
