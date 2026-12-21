@@ -82,6 +82,7 @@ pub struct TextInput<const MULTI: bool> {
     numeric_label: Option<Prop<String>>,
     manual_scroll: bool,
     framed: bool,
+    leading: Option<crate::Icon>,
     text_role: TextRole,
     text_weight: Option<FontWeight>,
     text: TextSource,
@@ -161,6 +162,7 @@ impl<const MULTI: bool> TextInput<MULTI> {
             numeric_label: None,
             manual_scroll: false,
             framed: true,
+            leading: None,
             text_role: TextRole::Body,
             text_weight: None,
             editor: if MULTI {
@@ -215,6 +217,12 @@ impl<const MULTI: bool> TextInput<MULTI> {
         self
     }
 
+    /// An icon before the text, such as a magnifying glass.
+    #[must_use]
+    pub fn leading_icon(mut self, icon: crate::Icon) -> Self {
+        self.leading = Some(icon);
+        self
+    }
     /// Omit the background and border when embedding in a larger input surface.
     #[must_use]
     pub fn frameless(mut self) -> Self {
@@ -379,7 +387,7 @@ impl<const MULTI: bool> TextInput<MULTI> {
     fn display_layout(&mut self, cx: &mut EventCx<'_>) -> Arc<TextLayout> {
         let style = self.style(&cx.styles(), Interaction::default());
         let text = self.display_text();
-        let width = Self::width(cx.rect(), &style);
+        let width = Self::width(self.room(cx.rect(), &cx.styles()), &style);
         self.layout
             .get_wrapped(cx.fonts(), &text, &style.text, width)
     }
@@ -388,6 +396,15 @@ impl<const MULTI: bool> TextInput<MULTI> {
         MULTI.then(|| {
             (rect.width() - style.text_inset * 2.0 - style.caret_width).max(style.caret_width)
         })
+    }
+
+    /// The part of the field that text may take, right of the icon.
+    fn room(&self, mut rect: Rect, styles: &astra_style::Styles) -> Rect {
+        if self.leading.is_some() {
+            let taken = styles.theme.metrics.icon_size + 5.;
+            rect.min.x = (rect.min.x + taken).min(rect.max.x);
+        }
+        rect
     }
 
     /// Where the text starts in window coordinates: its left edge, scrolled, and its top.
@@ -439,7 +456,7 @@ impl<const MULTI: bool> TextInput<MULTI> {
         let styles = cx.styles();
         let style = self.style(&styles, Interaction::default());
         let layout = self.display_layout(cx);
-        let rect = cx.rect();
+        let rect = self.room(cx.rect(), &cx.styles());
         self.manual_scroll = false;
         self.scroll_to_caret(rect, &layout, &style);
         if cx.has_focus() {
@@ -476,7 +493,7 @@ impl<const MULTI: bool> TextInput<MULTI> {
     fn layout_point(&mut self, cx: &mut EventCx<'_>, position: Point) -> (Arc<TextLayout>, Point) {
         let style = self.style(&cx.styles(), Interaction::default());
         let layout = self.display_layout(cx);
-        let origin = self.text_origin(cx.rect(), &layout, &style);
+        let origin = self.text_origin(self.room(cx.rect(), &cx.styles()), &layout, &style);
         let point = Point::new(position.x - origin.x, position.y - origin.y);
         (layout, point)
     }
@@ -822,6 +839,17 @@ impl<const MULTI: bool> Widget for TextInput<MULTI> {
         if self.framed {
             paint_frame(cx.list(), rect, &frame);
         }
+        if let Some(icon) = self.leading {
+            let size = styles.theme.metrics.icon_size;
+            let at = Rect::from_xywh(
+                rect.x() + style.text_inset - 2.,
+                rect.center().y - size / 2.,
+                size,
+                size,
+            );
+            icon.paint(cx.list(), at, style.placeholder_color);
+        }
+        rect = self.room(rect, &styles);
         if loading {
             let spin = astra_style::SpinnerStyle::resolve(&styles);
             let area = Rect::from_xywh(
@@ -951,7 +979,7 @@ impl<const MULTI: bool> Widget for TextInput<MULTI> {
                     astra_core::ScrollDelta::Lines { y, .. } => y * style.height,
                     astra_core::ScrollDelta::Pixels { y, .. } => *y,
                 };
-                self.scroll_to_caret(cx.rect(), &layout, &style);
+                self.scroll_to_caret(self.room(cx.rect(), &cx.styles()), &layout, &style);
                 if before == self.scroll {
                     return Propagation::Continue;
                 }

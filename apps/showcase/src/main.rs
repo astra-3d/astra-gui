@@ -2,8 +2,8 @@
 //!
 //! Four views. The chat demo streams local replies. The studio, a small terrain tool in Astra's own look, whose inspector
 //! reshapes the map as it is used. The gallery, every standard widget in its states. And
-//! the replica, a working copy of Hesiod's window built from Astra's widgets in the
-//! reference look, described in `docs/hesiod-gui-reference.md`.
+//! Astra Terrain, a node editor for landscapes in the editor look, whose design is in
+//! `docs/astra-terrain/`.
 //!
 //! ```text
 //! showcase                                   open a window
@@ -17,16 +17,16 @@
 //!
 //! --chat                                     show the chat demo instead
 //! --gallery                                  show the widget gallery instead
-//! --replica                                  show the Hesiod replica instead
-//! --light                                    use the light theme (the replica is always dark)
+//! --terrain                                  show Astra Terrain instead
+//! --light                                    use the light theme (Astra Terrain is always dark)
 //! ```
 //!
 //! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
 
 mod chat;
+mod editor;
 mod gallery;
 mod relief;
-mod replica;
 mod studio;
 mod terrain;
 
@@ -40,11 +40,8 @@ use astra::text::FontSystem;
 use astra::ui::{InputEvent, Ui};
 use astra::{Color, FontFamily, Point, PointerButton, Size};
 
-/// Hesiod's interface font, bundled so the replica looks the same on every machine.
-const FONTS: [&[u8]; 2] = [
-    include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf"),
-    include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf"),
-];
+/// The font of Astra Terrain, bundled so that it looks the same on every machine.
+const INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
 
 /// What the window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -52,16 +49,16 @@ enum View {
     Studio,
     Chat,
     Gallery,
-    Replica,
+    Terrain,
 }
 
 impl View {
     /// The selected view's palette and typography.
     fn theme(self, light: bool) -> Theme {
         match (self, light) {
-            // The captures it is measured against are all dark.
-            (View::Replica, _) => {
-                Theme::reference_dark().with_font_family(FontFamily::named("Noto Sans"))
+            // Its design has no light version.
+            (View::Terrain, _) => {
+                Theme::editor_dark().with_font_family(FontFamily::named("Inter Variable"))
             }
             (View::Chat, _) => chat::theme(light),
             (_, false) => Theme::dark(),
@@ -71,7 +68,12 @@ impl View {
 
     fn fonts(self) -> FontSystem {
         match self {
-            View::Replica => bundled_fonts(),
+            View::Terrain => {
+                // Only the bundled font, so nothing depends on what is installed.
+                let mut fonts = FontSystem::without_system_fonts();
+                fonts.register_font(INTER.to_vec());
+                fonts
+            }
             View::Chat => {
                 let mut fonts = FontSystem::new();
                 chat::register_font(&mut fonts);
@@ -81,40 +83,20 @@ impl View {
         }
     }
 
-    /// The reference was captured on Linux, where Qt hints text; hinted glyphs match its
-    /// cap heights and stems exactly (measured with `tools/parity`).
-    fn hinting(self) -> bool {
-        self == View::Replica
-    }
-
     /// `patient` waits for slow content instead of filling it in later.
     fn root(self, light: bool, patient: bool) -> astra::ui::Element {
         match self {
             View::Studio => studio::root(&self.theme(light)),
             View::Chat => chat::root(),
             View::Gallery => gallery::root(light),
-            View::Replica => replica::root(patient),
+            View::Terrain => editor::root(patient),
         }
     }
 
     /// The clear colour behind the interface.
     fn background(self, light: bool) -> Color {
-        let anchors = self.theme(light).anchors;
-        if self == View::Replica {
-            anchors.surface
-        } else {
-            anchors.background
-        }
+        self.theme(light).anchors.background
     }
-}
-
-/// Only the bundled fonts, so the replica does not depend on what is installed.
-fn bundled_fonts() -> FontSystem {
-    let mut fonts = FontSystem::without_system_fonts();
-    for data in FONTS {
-        fonts.register_font(data.to_vec());
-    }
-    fonts
 }
 
 struct Args {
@@ -195,14 +177,14 @@ fn parse_args() -> Result<Args, String> {
             }
             "--chat" => args.view = View::Chat,
             "--gallery" => args.view = View::Gallery,
-            "--replica" => args.view = View::Replica,
+            "--terrain" | "--replica" => args.view = View::Terrain,
             "--light" => args.light = true,
             "--window-buttons" => args.window_buttons = true,
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
                             [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]... [--hover X,Y] \
                             [--window-buttons]] \
-                            [--chat | --gallery | --replica] [--light]"
+                            [--chat | --gallery | --terrain] [--light]"
                     .into());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -256,11 +238,11 @@ fn windowed(args: &Args) -> Result<(), String> {
             size: Size::new(1440.0, 860.0),
             min_size: Some(Size::new(800.0, 500.0)),
             resizable: true,
-            custom_title_bar: matches!(view, View::Studio | View::Chat | View::Gallery),
+            custom_title_bar: true,
         },
         ui_scale,
         background: view.background(light),
-        text_hinting: view.hinting(),
+        text_hinting: false,
         exit_after_frames: frames,
         exit_after: idle.map(std::time::Duration::from_secs_f64),
         theme: view.theme(light),
@@ -291,7 +273,6 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
     let ((width, height), scale, clicks) = (args.size, args.scale, &args.clicks);
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
-    renderer.set_text_hinting(args.view.hinting());
     let mut ui = Ui::with_theme(
         args.view.fonts(),
         args.view.theme(args.light),
@@ -384,7 +365,7 @@ mod tests {
     #[test]
     fn every_control_has_a_name() {
         let mut unnamed = Vec::new();
-        for view in [View::Studio, View::Chat, View::Gallery, View::Replica] {
+        for view in [View::Studio, View::Chat, View::Gallery, View::Terrain] {
             let mut ui = Ui::with_theme(view.fonts(), view.theme(false), view.root(false, true));
             ui.set_size(Size::new(1440.0, 860.0));
             ui.frame(std::time::Duration::ZERO);

@@ -1,4 +1,4 @@
-use crate::{Edit, Graph, Link, Node, NodeType, Socket};
+use crate::{Edit, Graph, Link, Node, NodeType, Route, Socket};
 use astra_canvas::{Camera, Canvas, Frame, Scene, Selection};
 use astra_core::{Color, CursorIcon, Key, NamedKey, Point, PointerButton, Rect, Vec2};
 use astra_layout::SizeHint;
@@ -9,11 +9,15 @@ use astra_ui::{
     AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
     Role, Widget,
 };
-use astra_widgets::{Dialog, Flex, Icon, IconButton, Prop, SearchPalette, TextCache, Tooltip};
+use astra_widgets::{
+    Dialog, Dropdown, Flex, Icon, IconButton, MenuEntry, Prop, SearchPalette, TextCache, Tooltip,
+};
 use std::{
     cell::{Cell, RefCell},
     rc::Rc,
 };
+
+mod split;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Pin {
@@ -38,6 +42,13 @@ impl Pin {
     /// Centre of the port, for a card shown at `r` and zoom `z`.
     fn position(self, n: &Node, r: Rect, z: f32, s: &GraphStyle) -> Point {
         let header = s.header * z;
+        if let Some(cards) = &s.split {
+            let [first, pitch] = cards.ports;
+            return Point::new(
+                if self.input { r.x() } else { r.max.x },
+                (r.y() + (first + self.socket.port as f32 * pitch) * z).round(),
+            );
+        }
         if let Some(rows) = &s.rows {
             let row = self.socket.port + if self.input { 0 } else { n.inputs.len() };
             return Point::new(
@@ -90,15 +101,39 @@ struct Wiring {
     selected: Option<Link>,
     persistent: bool,
 }
+/// A point of a wire under the pointer.
+#[derive(Clone, Copy, PartialEq)]
+struct Bending {
+    link: Link,
+    index: usize,
+    /// Where it is, in the scene.
+    at: Point,
+    /// The button is down.
+    held: bool,
+}
 type Preview = Box<dyn FnMut(&mut DisplayList, &Node, Rect)>;
 type Handler = Rc<dyn Fn(Edit)>;
 type Colors = Rc<dyn Fn(&str) -> Option<Color>>;
 
+/// What an application is doing with a node, for cards that show it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Status {
+    /// Being computed; how much of it is done, from 0 to 1.
+    Computing(f32),
+    /// Its computation failed.
+    Failed,
+}
+type Of<T> = Rc<RefCell<Option<Box<dyn Fn(&Node) -> Option<T>>>>>;
+
 struct Renderer {
+    icons: Of<Icon>,
+    status: Of<Status>,
     labels: Vec<TextCache>,
     ports: Vec<PortLabels>,
     captions: Vec<TextCache>,
     wires: Vec<usize>,
+    via: Vec<Point>,
+    bending: Rc<Cell<Option<Bending>>>,
     preview: Preview,
     wiring: Rc<Cell<Wiring>>,
     straight: Rc<Cell<Signal<bool>>>,
@@ -155,20 +190,45 @@ fn dashed(list: &mut DisplayList, r: Rect, radius: f32, dash: [f32; 2], width: f
     }
 }
 
-struct Route {
+struct Curve {
     a: Point,
     b: Point,
     bend: Option<Vec2>,
     width: f32,
 }
-impl Route {
+impl Curve {
+    /// The curves of a wire that passes `via` on its way from `a` to `b`.
+    fn chain(
+        a: Point,
+        via: &[Point],
+        b: Point,
+        z: f32,
+        s: &GraphStyle,
+        straight: bool,
+    ) -> impl Iterator<Item = Self> {
+        let count = via.len() + 1;
+        (0..count).map(move |i| {
+            let from = if i == 0 { a } else { via[i - 1] };
+            let to = if i + 1 == count { b } else { via[i] };
+            let mut curve = Self::new(from, to, z, s, straight);
+            if count > 1 && to.x >= from.x {
+                // Between points that someone placed, a curve must not swing past them.
+                curve.bend = curve.bend.map(|_| Vec2::new((to.x - from.x) * 0.5, 0.));
+            }
+            curve
+        })
+    }
     fn new(a: Point, b: Point, z: f32, s: &GraphStyle, straight: bool) -> Self {
         let reach = ((b.x - a.x).abs() * 0.5).max(s.reach * z);
         Self {
             a,
             b,
             bend: (!straight && z >= s.shadow_zoom).then_some(Vec2::new(reach, 0.)),
-            width: (s.strokes[1] * z).max(s.strokes[0] * 0.5),
+            width: if s.split.is_some() {
+                s.strokes[usize::from(z >= s.shadow_zoom)]
+            } else {
+                (s.strokes[1] * z).max(s.strokes[0] * 0.5)
+            },
         }
     }
     fn draw(&self, list: &mut DisplayList, color: Color, extra: f32) {
@@ -334,9 +394,9 @@ impl Renderer {
         let mut s = GraphStyle::resolve(&cx.styles());
         let z = frame.camera.zoom();
         s.title.size = (s.title.size * z).max(s.min_title);
-        self.captions
-            .resize_with(graph.groups.len(), TextCache::default);
-        for (group, cache) in graph.groups.iter().zip(&mut self.captions) {
+        let mut captions = std::mem::take(&mut self.captions);
+        captions.resize_with(graph.groups.len(), TextCache::default);
+        for (group, cache) in graph.groups.iter().zip(&mut captions) {
             let bounds = group
                 .members
                 .iter()
@@ -350,10 +410,25 @@ impl Renderer {
                 })
                 .reduce(Rect::union)
                 .unwrap();
-            let rect = GraphStyle::group_frame(bounds);
+            let rect = s.frame(bounds);
             let p = frame.camera.project(frame.viewport, rect.min);
             let card = Rect::from_xywh(p.x, p.y, rect.width() * z, rect.height() * z);
             if !card.overlaps(frame.viewport) {
+                continue;
+            }
+            if let Some(cards) = &s.split {
+                let first = group.members.iter().next();
+                let category = first.map(|&id| graph.node(id).unwrap().category.as_str());
+                let mut caption = std::mem::take(cache);
+                self.group_box(
+                    cx,
+                    card,
+                    &group.title,
+                    category,
+                    (&s, cards, z),
+                    &mut caption,
+                );
+                *cache = caption;
                 continue;
             }
             let color = name_color(&group.title);
@@ -374,6 +449,7 @@ impl Renderer {
                     .text(p + Vec2::new(s.inset * 2., s.inset) * z, &text, s.text);
             }
         }
+        self.captions = captions;
         let wiring = self.wiring.get();
         let straight = self.straight.get().get();
         let header = s.header * z;
@@ -419,28 +495,59 @@ impl Renderer {
                     color.mix(s.text, 0.25)
                 }
             };
-            let mut route = Route::new(
-                position(output).unwrap(),
-                position(input).unwrap(),
-                z,
-                &s,
-                straight,
-            );
-            if s.rows.is_some() {
-                route.width *= 0.5;
+            let color = if s.split.is_some() && !active {
+                self.port_color(output.port(graph.node(from.node).unwrap()), &s)
+            } else {
+                color
+            };
+            let link = graph.links[i];
+            let along = frame.selected.contains(&from.node) && frame.selected.contains(&to.node);
+            self.via.clear();
+            self.via.extend_from_slice(graph.route(link));
+            for p in &mut self.via {
+                let moved = if along { *p + frame.delta } else { *p };
+                *p = frame.camera.project(frame.viewport, moved);
             }
+            let bending = self.bending.get();
+            if let Some(b) = bending.filter(|b| b.link == link)
+                && let Some(p) = self.via.get_mut(b.index)
+            {
+                *p = frame.camera.project(frame.viewport, b.at);
+            }
+            let (a, b) = (position(output).unwrap(), position(input).unwrap());
+            // Every layer is drawn over the whole wire, so that curves meet cleanly.
+            let mut draw = |color, extra| {
+                for mut curve in Curve::chain(a, &self.via, b, z, &s, straight) {
+                    if s.rows.is_some() {
+                        curve.width *= 0.5;
+                    }
+                    curve.draw(cx.list(), color, extra);
+                }
+            };
             if active {
-                route.draw(
-                    cx.list(),
+                draw(
                     color.with_alpha(if selected { 0.24 } else { 0.13 }),
                     s.link_emphasis[1],
                 );
             }
-            route.draw(
-                cx.list(),
-                color,
-                if active { s.link_emphasis[0] } else { 0. },
-            );
+            if let Some(cards) = &s.split {
+                draw(cards.edge, 2.);
+            }
+            draw(color, if active { s.link_emphasis[0] } else { 0. });
+            for (index, &p) in self.via.iter().enumerate() {
+                let hot = bending.is_some_and(|b| b.link == link && b.index == index);
+                let r = (s.bend.0 * z).max(2.) + if hot { 1. } else { 0. };
+                cx.list().fill_rounded_rect(
+                    Rect::from_xywh(p.x - r, p.y - r, 2. * r, 2. * r).inflate(s.bend.1, s.bend.1),
+                    r + s.bend.1,
+                    s.split.as_ref().map_or(s.border, |c| c.edge),
+                );
+                cx.list().fill_rounded_rect(
+                    Rect::from_xywh(p.x - r, p.y - r, 2. * r, 2. * r),
+                    r,
+                    color,
+                );
+            }
         }
         self.labels
             .resize_with(frame.visible.len(), TextCache::default);
@@ -483,6 +590,12 @@ impl Renderer {
                 continue;
             }
             let n = &graph.nodes[i];
+            if s.split.is_some() {
+                let mut labels = std::mem::take(&mut self.ports[row]);
+                self.split_card(cx, graph, frame, n, &s, &mut labels);
+                self.ports[row] = labels;
+                continue;
+            }
             if let Some(rows) = &s.rows {
                 let mut labels = std::mem::take(&mut self.ports[row]);
                 self.listed_card(cx, frame, n, &s, rows, &mut labels);
@@ -600,33 +713,48 @@ impl Renderer {
                 b = point;
             }
             let (a, b) = if start.input { (b, a) } else { (a, b) };
-            Route::new(a, b, z, &s, straight).draw(cx.list(), s.accent, 0.);
+            Curve::new(a, b, z, &s, straight).draw(cx.list(), s.accent, 0.);
         }
     }
 }
 
 /// Scene editor over an application-owned graph snapshot. Drag either end of a
 /// proposed connection to the opposite port. Right-click an input to disconnect.
+/// Double-click a wire to lead it through a point, which can be dragged, and right-click
+/// the point to remove it.
 pub struct GraphEditor {
     graph: Signal<Rc<Graph>>,
     canvas: Canvas<Graph>,
     camera: Signal<Option<Camera>>,
     selection: Signal<Selection>,
     wiring: Rc<Cell<Wiring>>,
+    bending: Rc<Cell<Option<Bending>>>,
     straight: Rc<Cell<Signal<bool>>>,
     colors: Rc<RefCell<Option<Colors>>>,
     pinned: Rc<Cell<Option<Signal<Option<u64>>>>>,
+    icons: Of<Icon>,
+    status: Of<Status>,
     view: Option<Signal<Option<(Rect, Camera)>>>,
     reserved: f32,
     candidates: Vec<usize>,
     handler: Handler,
     types: Rc<Vec<NodeType>>,
-    nested: bool,
+    picker: Picker,
     center: Rc<Cell<Point>>,
     toolbar: Rect,
     disabled: Prop<bool>,
     can_undo: Prop<bool>,
     can_redo: Prop<bool>,
+}
+type OpenPicker = dyn Fn(&mut EventCx<'_>, Vec<(usize, Edit)>);
+/// What the user chooses new nodes from.
+#[derive(Clone)]
+enum Picker {
+    /// A list to search.
+    Flat,
+    /// Categories to browse, or to search.
+    Nested,
+    Custom(Rc<OpenPicker>),
 }
 impl GraphEditor {
     /// Bind an editor. The preview callback paints inside each visible node's body.
@@ -638,17 +766,23 @@ impl GraphEditor {
         handler: impl Fn(Edit) + 'static,
     ) -> Self {
         let wiring = Rc::new(Cell::new(Wiring::default()));
+        let bending = Rc::new(Cell::new(None));
         let straight = Rc::new(Cell::new(astra_reactive::signal(false)));
         let colors = Rc::new(RefCell::new(None));
         let pinned = Rc::new(Cell::new(None));
+        let (icons, status) = (Of::default(), Of::default());
         let mut painter = Renderer {
             straight: straight.clone(),
             colors: colors.clone(),
             pinned: pinned.clone(),
+            icons: Rc::clone(&icons),
+            status: Rc::clone(&status),
             labels: vec![],
             ports: vec![],
             captions: vec![],
             wires: vec![],
+            via: vec![],
+            bending: bending.clone(),
             preview: Box::new(preview),
             wiring: wiring.clone(),
         };
@@ -665,15 +799,18 @@ impl GraphEditor {
             camera,
             selection,
             wiring,
+            bending,
             straight,
             colors,
             pinned,
+            icons,
+            status,
             view: None,
             reserved: 0.,
             candidates: vec![],
             handler,
             types: Rc::default(),
-            nested: false,
+            picker: Picker::Flat,
             center: Rc::default(),
             toolbar: Rect::ZERO,
             disabled: false.into(),
@@ -695,14 +832,14 @@ impl GraphEditor {
                 })
                 .collect(),
         );
-        self.nested = false;
+        self.picker = Picker::Flat;
         self
     }
     /// Offer a hierarchical picker and filter by compatible sockets on a link drop.
     #[must_use]
     pub fn node_types(mut self, types: Vec<NodeType>) -> Self {
         self.types = Rc::new(types);
-        self.nested = true;
+        self.picker = Picker::Nested;
         self
     }
     /// Colour categories and port types by name. Names without a colour get a stable one
@@ -724,11 +861,31 @@ impl GraphEditor {
         self.pinned.set(Some(pinned));
         self
     }
+    /// Icons in the title bars of cards that have room for one.
+    #[must_use]
+    pub fn icons(self, icons: impl Fn(&Node) -> Option<Icon> + 'static) -> Self {
+        *self.icons.borrow_mut() = Some(Box::new(icons));
+        self
+    }
+    /// Show on the cards what the application is doing with their nodes. Signals read here
+    /// repaint the graph when they change.
+    #[must_use]
+    pub fn status(self, status: impl Fn(&Node) -> Option<Status> + 'static) -> Self {
+        *self.status.borrow_mut() = Some(Box::new(status));
+        self
+    }
     /// Report the editor's rectangle and camera, so that the application can turn a
     /// point in the window into one in the scene.
     #[must_use]
     pub fn view(mut self, view: Signal<Option<(Rect, Camera)>>) -> Self {
         self.view = Some(view);
+        self
+    }
+    /// While this is on, dragging with the primary button moves the view instead of
+    /// selecting, as it does while Space is held.
+    #[must_use]
+    pub fn hand(mut self, on: impl Into<Prop<bool>>) -> Self {
+        self.canvas.set_hand(on);
         self
     }
     /// Keep fitted content clear of this much width at the sides, for controls the
@@ -757,7 +914,7 @@ impl GraphEditor {
         let mut buttons = Vec::new();
         let disabled = self.disabled.clone();
         if !self.types.is_empty() {
-            let nested = self.nested;
+            let picker = self.picker.clone();
             let (types, handler, at) = (
                 self.types.clone(),
                 self.handler.clone(),
@@ -766,7 +923,7 @@ impl GraphEditor {
             buttons.push(
                 Tooltip::new("Add node  ·  Insert").with(
                     IconButton::with_context(Icon::PLUS, "Add node", move |cx| {
-                        Self::pick(cx, &types, nested, handler.clone(), at.get(), None)
+                        Self::pick(cx, &types, &picker, handler.clone(), at.get(), None)
                     })
                     .disabled(disabled.clone()),
                 ),
@@ -886,16 +1043,27 @@ impl GraphEditor {
             },
         );
     }
+    /// Open a picker of the application's own instead of the standard one. It gets the
+    /// node types that fit, by their index, with the edits that add them.
+    #[must_use]
+    pub fn custom_picker(
+        mut self,
+        open: impl Fn(&mut EventCx<'_>, Vec<(usize, Edit)>) + 'static,
+    ) -> Self {
+        self.picker = Picker::Custom(Rc::new(open));
+        self
+    }
     fn pick(
         cx: &mut EventCx<'_>,
         types: &[NodeType],
-        nested: bool,
+        picker: &Picker,
         handler: Handler,
         at: Point,
         source: Option<(Pin, &crate::Port)>,
     ) {
         let mut items = Vec::new();
         let mut edits = Vec::new();
+        let mut kinds = Vec::new();
         for (kind, t) in types.iter().enumerate() {
             let edit = if let Some((pin, required)) = source {
                 let ports = if pin.input { &t.outputs } else { &t.inputs };
@@ -914,12 +1082,16 @@ impl GraphEditor {
             };
             items.push((t.category.clone(), t.title.clone()));
             edits.push(edit);
+            kinds.push(kind);
         }
         if items.is_empty() {
             return;
         }
+        if let Picker::Custom(open) = picker {
+            return open(cx, kinds.into_iter().zip(edits).collect());
+        }
         let choose = move |i: usize| handler(edits[i].clone());
-        if nested {
+        if matches!(picker, Picker::Nested) {
             SearchPalette::open_tree(
                 cx,
                 if source.is_some() {
@@ -964,7 +1136,7 @@ impl GraphEditor {
                 });
                 cx.set_cursor(CursorIcon::Crosshair);
             }
-        } else if self.nested {
+        } else if !matches!(self.picker, Picker::Flat) {
             let at = self
                 .canvas
                 .view(cx.rect(), CanvasStyle::resolve(&cx.styles()))
@@ -973,7 +1145,7 @@ impl GraphEditor {
                 Self::pick(
                     cx,
                     &self.types,
-                    true,
+                    &self.picker,
                     self.handler.clone(),
                     at,
                     Some((pin, port)),
@@ -981,7 +1153,8 @@ impl GraphEditor {
             }
         }
     }
-    fn link_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<Link> {
+    /// The wire under the pointer, and which part of it, counted from its output.
+    fn link_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<(Link, usize)> {
         let styles = cx.styles();
         let cam = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
         let world = cam.world(cx.rect(), pos);
@@ -1010,14 +1183,115 @@ impl GraphEditor {
         let mut nearest = f32::INFINITY;
         for &i in self.candidates.iter().rev() {
             let l = graph.links[i];
-            let route = Route::new(project(l.from, false), project(l.to, true), z, &s, straight);
-            let distance = route.distance(pos);
-            if distance < nearest && distance <= s.link_hit + route.width * 0.5 {
-                nearest = distance;
-                best = Some(l);
+            let via: Vec<Point> = (graph.route(l).iter())
+                .map(|&p| cam.project(cx.rect(), p))
+                .collect();
+            let (a, b) = (project(l.from, false), project(l.to, true));
+            for (part, curve) in Curve::chain(a, &via, b, z, &s, straight).enumerate() {
+                let distance = curve.distance(pos);
+                if distance < nearest && distance <= s.link_hit + curve.width * 0.5 {
+                    nearest = distance;
+                    best = Some((l, part));
+                }
             }
         }
         best
+    }
+    /// The point of a wire under the pointer.
+    fn bend_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<Bending> {
+        let styles = cx.styles();
+        let cam = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
+        let s = GraphStyle::resolve(&styles);
+        let graph = self.graph.get_untracked();
+        if graph.routes.is_empty() {
+            return None;
+        }
+        let reach = s.hit.max(s.bend.0 * cam.zoom());
+        let world = cam.world(cx.rect(), pos);
+        let side = reach / cam.zoom();
+        graph.wires.query(
+            Rect::from_xywh(world.x - side, world.y - side, 2. * side, 2. * side),
+            &mut self.candidates,
+        );
+        for &i in self.candidates.iter().rev() {
+            let link = graph.links[i];
+            for (index, &at) in graph.route(link).iter().enumerate() {
+                let v = cam.project(cx.rect(), at) - pos;
+                if v.x.hypot(v.y) <= reach {
+                    return Some(Bending {
+                        link,
+                        index,
+                        at,
+                        held: false,
+                    });
+                }
+            }
+        }
+        None
+    }
+    /// Presses the arrow of a card or the dots of a group, if one of them is at `pos`.
+    fn press_mark(&self, cx: &mut EventCx<'_>, pos: Point) -> bool {
+        let styles = cx.styles();
+        let s = GraphStyle::resolve(&styles);
+        let camera = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
+        let z = camera.zoom();
+        let Some(cards) = s.split.as_ref().filter(|c| z >= c.detail[0]) else {
+            return false;
+        };
+        let graph = self.graph.get_untracked();
+        let shown = |r: Rect| {
+            let p = camera.project(cx.rect(), r.min);
+            Rect::from_xywh(p.x, p.y, r.width() * z, r.height() * z)
+        };
+        let near = |p: Point| {
+            let v = p - pos;
+            v.x.abs().max(v.y.abs()) <= s.hit
+        };
+        if let Some(id) = graph.index.hit(camera.world(cx.rect(), pos)) {
+            let node = graph.node(id);
+            let hit = node.is_some_and(|n| near(cards.arrow(shown(n.rect), s.header, z)));
+            if hit {
+                (self.handler)(Edit::Fold(id));
+            }
+            return hit;
+        }
+        for group in graph.groups.iter().rev() {
+            let members = group.members.iter().filter_map(|&id| graph.node(id));
+            let Some(bounds) = members.map(|n| n.rect).reduce(Rect::union) else {
+                continue;
+            };
+            let at = cards.dots(shown(s.frame(bounds)), z);
+            if near(at) {
+                let (members, title) = (group.members.clone(), group.title.clone());
+                let (rename, ungroup) = (self.handler.clone(), self.handler.clone());
+                let same = members.clone();
+                Dropdown::new(vec![
+                    MenuEntry::item("Rename…", None, move |cx| {
+                        let (members, rename) = (same.clone(), rename.clone());
+                        Dialog::prompt(cx, "Rename the group", title.clone(), move |name| {
+                            if !name.trim().is_empty() {
+                                rename(Edit::Group(members.clone(), name.trim().into()));
+                            }
+                        });
+                    }),
+                    MenuEntry::item("Ungroup", None, move |_| {
+                        ungroup(Edit::Ungroup(members.clone()));
+                    }),
+                ])
+                .open_at(cx, Rect::from_xywh(at.x, at.y + s.hit, 1., 1.));
+                return true;
+            }
+        }
+        false
+    }
+    /// Ask for another way of a wire.
+    fn reroute(&self, link: Link, change: impl FnOnce(&mut Vec<Point>)) {
+        let graph = self.graph.get_untracked();
+        let mut points = graph.route(link).to_vec();
+        change(&mut points);
+        if points != graph.route(link) {
+            (self.handler)(Edit::Route(Route { link, points }));
+        }
     }
     fn pin_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<Pin> {
         let styles = cx.styles();
@@ -1106,6 +1380,33 @@ impl Widget for GraphEditor {
             return self.canvas.event(cx, e);
         }
         let mut wiring = self.wiring.get();
+        if let Some(mut bend) = self.bending.get().filter(|b| b.held) {
+            match e {
+                Event::PointerMove { position } => {
+                    let camera = self
+                        .canvas
+                        .view(cx.rect(), CanvasStyle::resolve(&cx.styles()));
+                    bend.at = camera.world(cx.rect(), *position);
+                    self.bending.set(Some(bend));
+                }
+                Event::PointerUp {
+                    button: PointerButton::Primary,
+                    ..
+                } => {
+                    self.bending.set(None);
+                    self.reroute(bend.link, |points| {
+                        if let Some(p) = points.get_mut(bend.index) {
+                            *p = bend.at;
+                        }
+                    });
+                }
+                Event::WindowFocusLost | Event::FocusOut => self.bending.set(None),
+                Event::Key(k) if k.pressed && k.key.is(NamedKey::Escape) => self.bending.set(None),
+                _ => return Propagation::Stop,
+            }
+            cx.request_paint();
+            return Propagation::Stop;
+        }
         if matches!(e, Event::WindowFocusLost | Event::FocusOut)
             || matches!(e,Event::Key(k) if k.pressed && k.key.is(NamedKey::Escape) && (wiring.start.is_some() || wiring.selected.is_some()))
         {
@@ -1158,9 +1459,13 @@ impl Widget for GraphEditor {
                     }
                 }
                 Event::PointerMove { position } if !self.canvas.pan_mode() => {
-                    let pin = self.pin_at(cx, *position);
-                    let link = if pin.is_none() {
-                        self.link_at(cx, *position)
+                    let bend = self.bend_at(cx, *position);
+                    if self.bending.replace(bend) != bend {
+                        cx.request_paint();
+                    }
+                    let pin = self.pin_at(cx, *position).filter(|_| bend.is_none());
+                    let link = if pin.is_none() && bend.is_none() {
+                        self.link_at(cx, *position).map(|l| l.0)
                     } else {
                         None
                     };
@@ -1171,7 +1476,9 @@ impl Widget for GraphEditor {
                         cx.request_paint();
                     }
                     let result = self.canvas.event(cx, e);
-                    if pin.is_some() || link.is_some() {
+                    if bend.is_some() {
+                        cx.set_cursor(CursorIcon::Grab);
+                    } else if pin.is_some() || link.is_some() {
                         cx.set_cursor(CursorIcon::Crosshair);
                     }
                     return result;
@@ -1185,6 +1492,26 @@ impl Widget for GraphEditor {
                     if wiring.selected.take().is_some() {
                         self.wiring.set(wiring);
                         cx.request_paint();
+                    }
+                    if let Some(bend) = self.bend_at(cx, *position) {
+                        match button {
+                            PointerButton::Primary => {
+                                self.bending.set(Some(Bending { held: true, ..bend }));
+                                cx.set_cursor(CursorIcon::Grabbing);
+                                cx.request_paint();
+                            }
+                            PointerButton::Secondary => {
+                                self.bending.set(None);
+                                self.reroute(bend.link, |points| {
+                                    points.remove(bend.index);
+                                });
+                            }
+                            _ => return self.canvas.event(cx, e),
+                        }
+                        return Propagation::Stop;
+                    }
+                    if *button == PointerButton::Primary && self.press_mark(cx, *position) {
+                        return Propagation::Stop;
                     }
                     if let Some(pin) = self.pin_at(cx, *position) {
                         if *button == PointerButton::Secondary && pin.input {
@@ -1202,10 +1529,26 @@ impl Widget for GraphEditor {
                         }
                     }
                     if matches!(button, PointerButton::Primary | PointerButton::Secondary)
-                        && let Some(link) = self.link_at(cx, *position)
+                        && let Some((link, part)) = self.link_at(cx, *position)
                     {
                         if *button == PointerButton::Secondary {
                             (self.handler)(Edit::Disconnect(link));
+                        } else if *clicks == 2 {
+                            let camera = self
+                                .canvas
+                                .view(cx.rect(), CanvasStyle::resolve(&cx.styles()));
+                            let at = camera.world(cx.rect(), *position);
+                            self.reroute(link, |points| points.insert(part, at));
+                            // The new point follows the pointer until the button is up.
+                            if self.graph.get_untracked().route(link).get(part) == Some(&at) {
+                                self.bending.set(Some(Bending {
+                                    link,
+                                    index: part,
+                                    at,
+                                    held: true,
+                                }));
+                            }
+                            cx.request_paint();
                         } else {
                             self.selection.set_if_changed(Selection::new());
                             wiring.selected = Some(link);
@@ -1234,9 +1577,8 @@ impl Widget for GraphEditor {
                                 .map(|&id| graph.node(id).unwrap().rect)
                                 .reduce(Rect::union)
                                 .unwrap();
-                            if GraphStyle::group_frame(bounds).contains(world)
-                                && world.y < bounds.y()
-                            {
+                            let style = GraphStyle::resolve(&cx.styles());
+                            if style.frame(bounds).contains(world) && world.y < bounds.y() {
                                 if *button == PointerButton::Secondary {
                                     (self.handler)(Edit::Ungroup(group.members.clone()));
                                 } else if *button == PointerButton::Primary {
@@ -1256,7 +1598,7 @@ impl Widget for GraphEditor {
                         Self::pick(
                             cx,
                             &self.types,
-                            self.nested,
+                            &self.picker,
                             self.handler.clone(),
                             world,
                             None,
@@ -1280,7 +1622,7 @@ impl Widget for GraphEditor {
                         Self::pick(
                             cx,
                             &self.types,
-                            self.nested,
+                            &self.picker,
                             self.handler.clone(),
                             self.center.get(),
                             None,

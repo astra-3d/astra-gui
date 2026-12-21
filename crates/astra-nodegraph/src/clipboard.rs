@@ -1,4 +1,4 @@
-use super::{Comment, Graph, Group, HashMap, Link, Node, Rect, Selection, Vec2};
+use super::{Comment, Graph, Group, HashMap, Link, Node, Point, Rect, Route, Selection, Vec2};
 use serde::{Deserialize, Serialize};
 
 const PREFIX: &str = "astra-nodegraph/1\n";
@@ -21,6 +21,17 @@ pub(super) mod rect {
     }
 }
 
+pub(super) mod points {
+    use super::*;
+    pub fn serialize<S: serde::Serializer>(points: &[Point], s: S) -> Result<S::Ok, S::Error> {
+        s.collect_seq(points.iter().map(|p| [p.x, p.y]))
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Point>, D::Error> {
+        let points = Vec::<[f32; 2]>::deserialize(d)?;
+        Ok(points.into_iter().map(|[x, y]| Point::new(x, y)).collect())
+    }
+}
+
 /// A self-contained selection. IDs belong to the source graph until remapped.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Fragment {
@@ -32,6 +43,9 @@ pub struct Fragment {
     pub groups: Vec<Group>,
     /// Selected notes.
     pub comments: Vec<Comment>,
+    /// Points on the way of the links.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub routes: Vec<Route>,
 }
 
 impl Graph {
@@ -62,6 +76,11 @@ impl Graph {
                 .filter(|c| ids.contains(&c.id))
                 .cloned()
                 .collect(),
+            routes: {
+                let mut routes = self.routes();
+                routes.retain(|r| ids.contains(&r.link.from.node) && ids.contains(&r.link.to.node));
+                routes
+            },
         }
     }
 }
@@ -92,12 +111,16 @@ impl Fragment {
             links,
             groups,
             comments,
+            routes,
         } = serde_json::from_str(data).ok()?;
         if nodes.is_empty() && comments.is_empty() {
             return None;
         }
-        let g = Graph::annotated(nodes, links, groups, comments).ok()?;
+        let g = Graph::annotated(nodes, links, groups, comments)
+            .ok()?
+            .routed(routes);
         Some(Self {
+            routes: g.routes(),
             nodes: g.nodes,
             links: g.links,
             groups: g.groups,
@@ -120,6 +143,13 @@ impl Fragment {
         for l in &mut self.links {
             l.from.node = *remap.get(&l.from.node)?;
             l.to.node = *remap.get(&l.to.node)?;
+        }
+        for route in &mut self.routes {
+            route.link.from.node = *remap.get(&route.link.from.node)?;
+            route.link.to.node = *remap.get(&route.link.to.node)?;
+            for p in &mut route.points {
+                *p = *p + delta;
+            }
         }
         for group in &mut self.groups {
             group.members = group

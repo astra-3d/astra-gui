@@ -54,6 +54,11 @@ impl Palette {
         match look {
             Look::Astra => Self::astra(kind, anchors),
             Look::Reference => Self::reference(kind, anchors),
+            Look::Editor => match kind {
+                ThemeKind::Dark => crate::editor::palette(anchors),
+                // The design has no light variant; its controls take Astra's light tones.
+                ThemeKind::Light => Self::astra(kind, anchors),
+            },
         }
     }
 
@@ -169,12 +174,13 @@ mod tests {
     use super::*;
     use crate::Theme;
 
-    fn presets() -> [Theme; 4] {
+    fn presets() -> [Theme; 5] {
         [
             Theme::dark(),
             Theme::light(),
             Theme::reference_dark(),
             Theme::reference_light(),
+            Theme::editor_dark(),
         ]
     }
 

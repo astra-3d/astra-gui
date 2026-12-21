@@ -126,6 +126,9 @@ pub struct TextStyle {
     pub line_height: LineHeight,
     /// Extra space between letters, in logical pixels.
     pub letter_spacing: f32,
+    /// Give all figures the same width, so that numbers line up and do not jump while they
+    /// change. Fonts without such figures ignore it.
+    pub tabular: bool,
 }
 
 impl TextStyle {
@@ -163,6 +166,7 @@ impl Default for TextStyle {
             style: FontStyle::Normal,
             line_height: LineHeight::Normal,
             letter_spacing: 0.0,
+            tabular: false,
         }
     }
 }

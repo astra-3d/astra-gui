@@ -382,7 +382,7 @@ impl SearchPalette {
         // The reference's cards are outlines; over other content they need a surface.
         let card = match cx.styles().theme.look {
             astra_style::Look::Reference => Section::dialog(title),
-            astra_style::Look::Astra => Section::new(title.to_owned()),
+            astra_style::Look::Astra | astra_style::Look::Editor => Section::new(title.to_owned()),
         };
         cx.open_layer(Element::new(modal).child(card.with([search])));
     }

@@ -45,7 +45,10 @@ impl TitleBarStyle {
             height: m.title_bar_height,
             padding: m.spacing,
             spacing: m.spacing,
-            button_width: m.title_bar_height.min(46.0),
+            button_width: match styles.theme.look {
+                crate::Look::Editor => 44.0,
+                _ => m.title_bar_height.min(46.0),
+            },
         }
     }
 }
@@ -107,6 +110,34 @@ impl IconButtonStyle {
     #[must_use]
     pub fn resolve(styles: &Styles, state: Interaction) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
+        if let Some(t) = styles.editor() {
+            let on = state.selected && !state.disabled;
+            let frame = if on {
+                t.lit(styles, state)
+            } else {
+                t.raised(styles, state)
+            };
+            let quiet = !on && !state.hovered && !state.pressed;
+            return Self {
+                background: if quiet || state.disabled {
+                    Color::TRANSPARENT
+                } else {
+                    frame.background
+                },
+                radius: frame.radius,
+                icon: if state.disabled {
+                    p.text_disabled
+                } else if on || state.pressed {
+                    p.on_accent
+                } else {
+                    p.anchors.text
+                },
+                icon_size: m.icon_size,
+                size: m.icon_button_size,
+                focus_ring: frame.focus_ring,
+                focus_ring_width: 2.,
+            };
+        }
         Self {
             // Being on shows in the icon alone, so that a row of toggles stays quiet.
             background: wash(
@@ -222,6 +253,7 @@ mod tests {
             Theme::light(),
             Theme::reference_dark(),
             Theme::reference_light(),
+            Theme::editor_dark(),
         ] {
             let styles = Styles::new(theme);
             for bits in 0..8 {
@@ -296,8 +328,15 @@ impl ShellStyle {
             splitter_gap: m.row_spacing,
             handle: None,
         };
-        if !styles.is_astra() {
+        if !styles.is_modern() {
             return base;
+        }
+        if let Some(t) = styles.editor() {
+            return Self {
+                background: t.split,
+                splitter_gap: 4.,
+                ..base
+            };
         }
         // Everything between cards is a card or an even gap.
         Self {

@@ -1,8 +1,8 @@
 # Astra
 
-A pure-Rust, Qt-class GUI framework: `winit` + `wgpu`, an Astra-owned 2D renderer, a retained widget tree driven by reactive signals, and typed styling with no CSS. The proof of the framework is a replica of the Qt application Hesiod, built only with Astra's public API and measured against Hesiod pixel by pixel with `tools/parity`.
+A pure-Rust, Qt-class GUI framework: `winit` + `wgpu`, an Astra-owned 2D renderer, a retained widget tree driven by reactive signals, and typed styling with no CSS. The proof of the framework is Astra Terrain, a node editor that does what the Qt application Hesiod does, built only with Astra's public API. Its design is in `docs/astra-terrain/` and is measured pixel by pixel with `tools/parity`.
 
-Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and open items. `docs/architecture.md` has the design. `docs/hesiod-gui-reference.md` has the parity target.
+Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and open items. `docs/architecture.md` has the design. `docs/hesiod-gui-reference.md` has what the Hesiod interface does.
 
 ## Commands
 
@@ -10,7 +10,7 @@ Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
-cargo run -p showcase                         # the studio; --gallery, --replica, --light, --screenshot out.png
+cargo run -p showcase                         # the studio; --gallery, --terrain, --light, --screenshot out.png
 cargo run -p parity -- reference.png out.png  # visual parity against a capture
 ```
 

@@ -4,7 +4,7 @@ Astra is an application GUI framework for Rust, in the class of Qt: windows, wid
 
 Astra covers the GUI side of Qt (Qt Widgets and Qt GUI). It does not duplicate what the Rust standard library and ecosystem already provide well, such as networking, file I/O, serialization and threading.
 
-**Status** — M4 is implemented and tested on macOS. M5 shell controls are in the gallery with native window checks outstanding. M6 and M7 are in the studio and the gallery, and M8 has begun with accessibility. The reactive widget tree supports typed themes, standard controls, multiline editing, rich documents and application chrome. The default showcase opens a terrain studio with the M6 graph editor. Use `--chat` for the offline chat demo, `--gallery` for the controls, shell and layout examples, and `--replica` for the Hesiod window in its reference theme. Windows and Linux windowed behaviour still needs verification.
+**Status** — M4 is implemented and tested on macOS. M5 shell controls are in the gallery with native window checks outstanding. M6 and M7 are in the studio and the gallery, and M8 has begun with accessibility. The reactive widget tree supports typed themes, standard controls, multiline editing, rich documents and application chrome. The default showcase opens a terrain studio with the M6 graph editor. Use `--chat` for the offline chat demo, `--gallery` for the controls, shell and layout examples, and `--terrain` for Astra Terrain, the node editor modelled on Hesiod. Windows and Linux windowed behaviour still needs verification.
 
 ## What Astra has to be able to build, and how that is proven
 
@@ -12,10 +12,10 @@ The yardstick is the interface of [Hesiod](https://github.com/ottolink-dev/Hesio
 
 The claim to prove is twofold:
 
-1. **Next-generation interfaces are easy to build with Astra.** The Hesiod replica in `apps/showcase` is written only against Astra's public API, the way any application would be. It may not reach into internals or special-case the renderer. If something is hard to express, that is a defect in Astra, fixed in Astra.
-2. **The result looks the same as the original.** The replica is compared with reference captures of Hesiod, pixel by pixel, with `tools/parity`. The method and targets are in [Visual parity](docs/hesiod-gui-reference.md#visual-parity).
+1. **Next-generation interfaces are easy to build with Astra.** Astra Terrain in `apps/showcase`, which does what Hesiod does, is written only against Astra's public API, the way any application would be. It may not reach into internals or special-case the renderer. If something is hard to express, that is a defect in Astra, fixed in Astra.
+2. **The result looks exactly as designed.** Astra Terrain is compared with its specification in `docs/astra-terrain/`, pixel by pixel, with `tools/parity`. Until December 2026 the same was done against captures of Hesiod itself, whose look remains available as `Theme::reference_dark`; see [Visual parity](docs/hesiod-gui-reference.md#visual-parity).
 
-Astra is done with its first major version when the replica meets the parity targets and runs faster than the original. The full inventory and the parity checklist are in [docs/hesiod-gui-reference.md](docs/hesiod-gui-reference.md).
+Astra is done with its first major version when Astra Terrain matches its design and runs faster than the original. The full inventory and the parity checklist are in [docs/hesiod-gui-reference.md](docs/hesiod-gui-reference.md).
 
 Astra is a general-purpose framework. Hesiod sets the bar for capability; it does not limit what Astra is for.
 
@@ -60,7 +60,7 @@ Thirteen crates in a strict dependency order. Details, the frame pipeline and th
 | `astra-viewport` | Application-driven GPU rendering embedded in the UI. |
 | `astra` | Facade: re-exports behind features, application runner. |
 
-Outside the crate layers: `apps/showcase` (the Hesiod replica and widget gallery) and `tools/parity` (the visual comparison tool).
+Outside the crate layers: `apps/showcase` (the studio, Astra Terrain and the widget gallery) and `tools/parity` (the visual comparison tool).
 
 ```
 core ◄─ reactive, style, layout, text, platform
@@ -94,7 +94,7 @@ The working rules are in the `astra-clean-room` skill. This policy is an enginee
 | **M5 Application shell** | Custom title bar with native drag and snap, menu bar and menus, splitters, panel cards, tabs, tool rail, status bar, toasts, dialogs. *The gallery exercises all shell widgets, including searchable settings, the command palette, splash screen and progress bar. The release UI benchmark is below the 4 ms budget. Native checks on Windows and Linux and final macOS title bar verification remain.* |
 | **M6 Canvas and node graph** | Pan/zoom scene, spatial index, culling, level of detail. Nodes, ports, links, groups, comments, node picker, edit requests. *Interactive in Studio. The editor supports typed connections, nested picker categories, group frames, comments, clipboard transfer, a floating toolbar and per-map undo. See remaining checks below.* |
 | **M7 Inspector and viewport** | Number fields including direct slider entry, linked sliders, sections, curve, gradient, point and colour editors. Embedded GPU viewport on the shared device. *The Inspector gallery includes NumberField, direct entry in Slider, LinkedSliders, RangeBar, ColorPicker, GradientEditor with six presets, CurveEditor, PointEditor, XYPad, VectorEditor, ArrayEditor, FilePathField and PropertyPanel. The shared-device Viewport shows a live terrain mesh in Studio and the gallery. The renderer and gesture tests run offscreen on macOS with Metal.* |
-| **M8 Parity and release** | Showcase matches the Hesiod reference. Accessibility bridge, IME, benchmarks against budgets, API docs, first published release. *In progress: the accessibility bridge is in and has been read back through macOS. The Hesiod replica is a working application, measured against the June 2026 capture; see [its status](docs/hesiod-gui-reference.md#the-working-replica).* |
+| **M8 Parity and release** | Astra Terrain matches its design. Accessibility bridge, IME, benchmarks against budgets, API docs, first published release. *In progress: the accessibility bridge is in and has been read back through macOS. Astra Terrain is a working application, measured against its design; see [its status](docs/hesiod-gui-reference.md#astra-terrain).* |
 
 Each milestone ends with the showcase demonstrating what it added and with its budgets measured.
 
@@ -172,6 +172,11 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 | 2026-12-21 | Every node kind of the replica computes, with every setting it shows, and a test keeps it so. Where Hesiod's formula is not visible from outside, Astra chooses its own. | A setting that does nothing makes the replica a picture again. |
 | 2026-12-21 | Ports have a kind and a label. Only the kind decides what connects. | Cards that list their ports need a name for each of several inputs of one kind. |
 | 2026-12-21 | `Dynamic` rebuilds its content when a key changes. | A property panel shows other widgets for each selected node; everything else in the tree stays static. |
+| 2026-12-21 | The replica of Hesiod becomes Astra Terrain: the same functions in a design of its own, specified in `docs/astra-terrain/`. Its panels and node cards follow the conventions of game engine editors; names, icons, logo and pictures are its own. | The owner's direction. Hesiod's look proved the renderer; a professional editor of our own design proves the framework. |
+| 2026-12-21 | The editor look (`Look::Editor`, `Theme::editor_dark` and `editor_light`) is a third look in `astra-style`, with its tones public as `EditorTones`. | Applications draw some parts themselves and need the tones that the widgets have. |
+| 2026-12-21 | Bundle Inter 4.001 (OFL) for Astra Terrain. | The design is set in it, and an interface measured by pixels cannot depend on installed fonts. |
+| 2026-12-21 | Links can be led through points, kept in the graph as `Route`s beside the links and not as nodes. | A point only changes how a link looks. As a node it would reach the application's evaluation and its counts. |
+| 2026-12-21 | A card's folding is a field of `Node`, and the application sets the size. | Sizes are part of the graph, so that links and hit tests need no theme. |
 
 ## Open items
 
@@ -180,6 +185,7 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 - **M6 follow-up.** The Studio demonstration keeps maps in memory. Native pointer gestures and system clipboard exchange still need hands-on checks. The navigation benchmark on Apple M1 Pro (Metal, 1440 × 860, 5,000 nodes, 10,000 local links) measured p95 frame times of 2.97 ms for pan, 4.29 ms for zoom and 4.24 ms for overview. It includes GPU completion and excludes application previews and window presentation.
 
 - **Chat and shell.** The chat demo uses local examples. The code highlighter recognises common tokens with a small lexer. The shared dropdown supports nested menus and filters the top level. The Download Updates button shows the offline demo version. The message list test covers a 10,000-entry history, with no latency or throughput claim. A growing reply still needs shaping when its contents change.
+- **Astra Terrain.** The light version of the editor look is derived and has no design to measure against. Layouts for windows below 1500 px were judged by eye.
 - **Crate name.** Whether `astra` and the `astra-*` names are free on crates.io has not been checked. `publish = false` is set workspace-wide until it is.
 - **Text parity details.** The reference uses LCD subpixel antialiasing and its glyphs look slightly heavier (gamma), and Qt rounds each glyph's advance to whole pixels when hinting, which makes long labels up to 2 px wider than ours. Each is a renderer or layout option still to add. The font itself is inferred (Noto Sans), not confirmed from Hesiod's build.
 - **Font scan at start-up.** Scanning installed fonts takes about 0.2 s on a Mac. `run_ui` now runs it in parallel with window and GPU start-up, but the release gallery has taken 296–595 ms from runner startup to first presentation in two local samples, above the 200 ms goal.

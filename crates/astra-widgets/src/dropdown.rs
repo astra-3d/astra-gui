@@ -1,7 +1,7 @@
 //! Anchored dropdowns. All menu levels share a layer so pointer capture, focus
 //! restoration and the search field belong to a single interaction.
 use crate::{Icon, TextCache, TextField, common::text_origin, icon::icon_area};
-use astra_core::{CursorIcon, NamedKey, Point, PointerButton, Rect, ScrollDelta, Vec2};
+use astra_core::{Color, CursorIcon, NamedKey, Point, PointerButton, Rect, ScrollDelta, Vec2};
 use astra_reactive::{Scope, Signal, signal};
 use astra_render::{Border, BoxShadow, DisplayList};
 use astra_style::{DropdownStyle, Styles, TextRole};
@@ -16,13 +16,16 @@ type Pick = Box<dyn FnMut(&mut EventCx<'_>)>;
 pub struct MenuEntry {
     title: String,
     detail: String,
+    shortcut: String,
     icon: Option<Icon>,
+    tint: Option<Color>,
     selected: bool,
     disabled: bool,
     action: Option<Pick>,
     children: Vec<Self>,
     cache: TextCache,
     secondary: TextCache,
+    keys: TextCache,
 }
 impl MenuEntry {
     /// A non-interactive group label.
@@ -30,13 +33,16 @@ impl MenuEntry {
         Self {
             title: title.into(),
             detail: String::new(),
+            shortcut: String::new(),
             icon: None,
+            tint: None,
             selected: false,
             disabled: false,
             action: None,
             children: vec![],
             cache: Default::default(),
             secondary: Default::default(),
+            keys: Default::default(),
         }
     }
     /// A horizontal divider between groups.
@@ -84,6 +90,18 @@ impl MenuEntry {
     #[must_use]
     pub fn detail(mut self, text: impl Into<String>) -> Self {
         self.detail = text.into();
+        self
+    }
+    /// Show the keys that run the command at its right. The application handles them.
+    #[must_use]
+    pub fn shortcut(mut self, keys: impl Into<String>) -> Self {
+        self.shortcut = keys.into();
+        self
+    }
+    /// Colour the icon and the label, for example by category.
+    #[must_use]
+    pub fn tint(mut self, color: Color) -> Self {
+        self.tint = Some(color);
         self
     }
     fn heading_only(&self) -> bool {
@@ -383,7 +401,7 @@ fn draw_entry(cx: &mut PaintCx<'_>, e: &mut MenuEntry, r: Rect, hot: bool, s: &D
     } else if e.selected {
         p.selected_text
     } else {
-        p.text_color
+        e.tint.unwrap_or(p.text_color)
     };
     if hot {
         cx.list().fill_rounded_rect(
@@ -415,6 +433,13 @@ fn draw_entry(cx: &mut PaintCx<'_>, e: &mut MenuEntry, r: Rect, hot: bool, s: &D
             );
             end -= s.icon_gap;
         }
+    }
+    if !e.shortcut.is_empty() {
+        let keys = e.keys.get(cx.fonts(), &e.shortcut, &s.caption);
+        end -= keys.size().width;
+        let ink = if e.disabled { s.disabled } else { s.muted };
+        cx.list().text(text_origin(r, &keys, end), &keys, ink);
+        end -= s.icon_gap;
     }
     let width = end - x;
     if width <= 0. {

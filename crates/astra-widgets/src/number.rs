@@ -148,6 +148,7 @@ pub struct NumberField {
     pub(crate) disabled: Prop<bool>,
     pub(crate) loading: Prop<bool>,
     steppers: bool,
+    pub(crate) unlabelled: bool,
     draft: Option<Box<Draft>>,
     cache: TextCache,
     caption: TextCache,
@@ -167,6 +168,7 @@ impl NumberField {
             disabled: false.into(),
             loading: false.into(),
             steppers: false,
+            unlabelled: false,
             draft: None,
             cache: TextCache::default(),
             caption: TextCache::default(),
@@ -189,6 +191,13 @@ impl NumberField {
     #[must_use]
     pub fn unit(mut self, unit: &'static str) -> Self {
         self.spec.unit = unit;
+        self
+    }
+    /// Show only the number, at the left, for a label that stands outside the field. The
+    /// label remains the field's accessible name.
+    #[must_use]
+    pub fn unlabelled(mut self) -> Self {
+        self.unlabelled = true;
         self
     }
     /// Add a button at each end that moves the value one step down or up.
@@ -239,7 +248,12 @@ impl NumberField {
         let initial = self.spec.format(original);
         let scope = Scope::new();
         let text = scope.run(|| signal(initial.clone()));
-        let mut field = TextField::new(text).numeric(self.label.clone());
+        let field = TextField::new(text);
+        let mut field = if self.unlabelled {
+            field.named(self.label.clone())
+        } else {
+            field.numeric(self.label.clone())
+        };
         field.event(cx, &Event::FocusIn);
         self.draft = Some(Box::new(Draft {
             scope,
@@ -277,8 +291,14 @@ impl NumberField {
 impl Widget for NumberField {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
         let s = NumberFieldStyle::resolve(&cx.styles(), Default::default());
-        let label = self.caption.get(cx.fonts(), &self.label.get(), &s.row.text);
-        let width = s.row.label_inset + label.size().width + s.row.value_inset + s.number_width;
+        let label = if self.unlabelled {
+            0.
+        } else {
+            let label = self.label.get();
+            let layout = self.caption.get(cx.fonts(), &label, &s.row.text);
+            layout.size().width
+        };
+        let width = s.row.label_inset + label + s.row.value_inset + s.number_width;
         SizeHint::new(
             Extent::expanding(s.row.value_inset * 2., width.ceil()),
             Extent::fixed(s.row.height),
@@ -365,6 +385,13 @@ impl Widget for NumberField {
             &row.text,
             (right - x).max(0.),
         );
+        if self.unlabelled {
+            let origin = text_origin(rect, &number, x);
+            cx.list().push_clip(rect);
+            cx.list().text(origin, &number, row.value_color);
+            cx.list().pop_clip();
+            return;
+        }
         let start = right - number.size().width;
         let label = self.caption.get_elided(
             cx.fonts(),

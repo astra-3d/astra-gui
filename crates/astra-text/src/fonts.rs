@@ -178,6 +178,11 @@ impl FontSystem {
         if style.letter_spacing != 0.0 {
             builder.push_default(StyleProperty::LetterSpacing(style.letter_spacing));
         }
+        if style.tabular {
+            builder.push_default(StyleProperty::FontFeatures(parley::FontFeatures::Source(
+                "\"tnum\"".into(),
+            )));
+        }
         if options.max_width.is_some() {
             builder.push_default(StyleProperty::OverflowWrap(parley::OverflowWrap::Anywhere));
         }

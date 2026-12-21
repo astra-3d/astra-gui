@@ -30,7 +30,7 @@ cargo run -p showcase                                   # in a window
 cargo run -p showcase -- --screenshot /tmp/astra.png    # offscreen, then open the PNG
 ```
 
-The GPU tests write their images to `target/tmp/astra-render-snapshots/`. If the change affects the Hesiod replica, run `tools/parity` against the reference capture and report the before and after figures (see `docs/hesiod-gui-reference.md`, "Visual parity").
+The GPU tests write their images to `target/tmp/astra-render-snapshots/`. If the change affects Astra Terrain, run `tools/parity` against `docs/astra-terrain/main.png` and report the before and after figures (see `docs/hesiod-gui-reference.md`, "Astra Terrain").
 
 ## When a check fails
 

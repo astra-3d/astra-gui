@@ -98,6 +98,7 @@ pub struct Canvas<S: Scene> {
     gesture: Option<Gesture>,
     hovered: Option<u64>,
     space: bool,
+    hand: Prop<bool>,
     disabled: Prop<bool>,
     visible: Vec<usize>,
     scratch: Vec<usize>,
@@ -122,6 +123,7 @@ impl<S: Scene> Canvas<S> {
             gesture: None,
             hovered: None,
             space: false,
+            hand: false.into(),
             disabled: false.into(),
             visible: Vec::new(),
             scratch: Vec::new(),
@@ -163,15 +165,33 @@ impl<S: Scene> Canvas<S> {
     }
     /// Whether Space is held to temporarily switch to panning.
     pub fn pan_mode(&self) -> bool {
-        self.space
+        self.space || self.hand.get_untracked()
+    }
+    /// While on, a primary drag moves the view, as if Space was held.
+    pub fn set_hand(&mut self, on: impl Into<Prop<bool>>) {
+        self.hand = on.into();
     }
     /// Resolve an automatic camera using the current viewport.
     pub fn view(&self, viewport: Rect, style: CanvasStyle) -> Camera {
         self.camera.get().unwrap_or_else(|| {
-            Camera::fit(
-                self.scene.get().bounds(),
+            let bounds = self.scene.get().bounds();
+            let camera = Camera::fit(
+                bounds,
                 viewport.inflate(-style.margin - self.fit_margin, -style.margin),
-            )
+            );
+            match style.lines {
+                // Content in its full size starts on a line of the grid.
+                Some(lines) if camera.zoom() == 1. && !bounds.is_empty() => {
+                    let half = viewport.center() - viewport.min;
+                    let snap = |v: f32, half: f32| {
+                        ((v - half) / lines.spacing).round() * lines.spacing + half
+                    };
+                    let center =
+                        Point::new(snap(camera.center.x, half.x), snap(camera.center.y, half.y));
+                    Camera::new(center, 1.)
+                }
+                _ => camera,
+            }
         })
     }
     /// Begin a primary drag from an external handle such as a group header.
@@ -243,7 +263,41 @@ impl<S: Scene> Canvas<S> {
     }
 }
 
+fn lines(list: &mut DisplayList, viewport: Rect, cam: Camera, grid: astra_style::GridLines) {
+    // Doubles until the lines are far enough apart to read as a grid.
+    let mut step = grid.spacing * cam.zoom();
+    while step < grid.spacing * 0.375 {
+        step *= 2.;
+    }
+    let origin = cam.project(viewport, Point::ZERO);
+    let first = |from: f32, origin: f32| ((from - origin) / step).ceil() as i32;
+    let kinds = [false, true].map(|strong| (strong, grid.colors[usize::from(strong)]));
+    // Strong lines last, so that thin ones do not cross them.
+    for (strong, color) in kinds {
+        let mut draw = |from: f32, to: f32, origin: f32, bar: &dyn Fn(f32) -> Rect| {
+            for i in first(from, origin).. {
+                let at = (origin + i as f32 * step).round();
+                if at >= to {
+                    break;
+                }
+                if (i % grid.every == 0) == strong {
+                    list.fill_rect(bar(at), color);
+                }
+            }
+        };
+        draw(viewport.x(), viewport.max.x, origin.x, &|x| {
+            Rect::new(x, viewport.y(), x + 1., viewport.max.y)
+        });
+        draw(viewport.y(), viewport.max.y, origin.y, &|y| {
+            Rect::new(viewport.x(), y, viewport.max.x, y + 1.)
+        });
+    }
+}
+
 fn grid(list: &mut DisplayList, viewport: Rect, cam: Camera, style: CanvasStyle) {
+    if let Some(grid) = style.lines {
+        return lines(list, viewport, cam, grid);
+    }
     let mut step = style.spacing * cam.zoom();
     while step < style.spacing * 0.7 {
         step *= 2.;
@@ -385,7 +439,7 @@ impl<S: Scene> Widget for Canvas<S> {
                 let start = *position;
                 let original = self.camera.get_untracked();
                 if *button == PointerButton::Middle
-                    || (*button == PointerButton::Primary && self.space)
+                    || (*button == PointerButton::Primary && self.pan_mode())
                 {
                     self.gesture = Some(Gesture::Pan {
                         button: *button,
@@ -443,7 +497,7 @@ impl<S: Scene> Widget for Canvas<S> {
                 } else {
                     let id = index.hit(cam.world(viewport, *position));
                     self.set_hover(cx, id);
-                    cx.set_cursor(if self.space {
+                    cx.set_cursor(if self.pan_mode() {
                         CursorIcon::Grab
                     } else if id.is_some() && self.on_move.is_some() {
                         CursorIcon::Move

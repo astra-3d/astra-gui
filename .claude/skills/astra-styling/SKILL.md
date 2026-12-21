@@ -30,6 +30,10 @@ The anchor values and mixing fractions to match are in the Theme section of `doc
 - **Scale is not styling.** Metrics are logical pixels. Never multiply a metric by the scale factor; the renderer applies the scale. The interface scale is one global value and is not stored in any widget.
 - **Overrides are typed.** Applications customise by replacing a resolver or setting fields on a style struct, for one widget, a subtree, or everything. The override API must not require knowing how the default was derived.
 
+## The looks
+
+`Theme::look` chooses between three: Astra's own, which is the default; the reference look, measured from Hesiod; and the editor look, specified in `docs/astra-terrain/tokens.json`. Resolvers branch on it and widgets do not. A change to one look must leave the pictures of the others as they are: compare screenshots from before and after with `tools/parity --tolerance 0`. Applications that draw parts of an editor themselves take the tones from `EditorTones::resolve`.
+
 ## Adding a style for a new widget
 
 1. List what the widget draws and which of those vary with state.

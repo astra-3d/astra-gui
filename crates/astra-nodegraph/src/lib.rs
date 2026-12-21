@@ -15,7 +15,7 @@
 mod clipboard;
 mod editor;
 pub use clipboard::Fragment;
-pub use editor::GraphEditor;
+pub use editor::{GraphEditor, Status};
 
 use astra_canvas::{Scene, Selection, SpatialIndex};
 use astra_core::{Point, Rect, Vec2};
@@ -73,6 +73,9 @@ pub struct Node {
     pub inputs: Vec<Port>,
     /// Right sockets from top to bottom.
     pub outputs: Vec<Port>,
+    /// Whether the card leaves out its picture. The application chooses the size to match.
+    #[serde(default)]
+    pub folded: bool,
 }
 
 /// A socket address. Direction follows from the side of a [Link].
@@ -91,6 +94,16 @@ pub struct Link {
     pub from: Socket,
     /// Input socket. A single source may feed each input.
     pub to: Socket,
+}
+
+/// Points that a wire passes on its way, such as around a node.
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Route {
+    /// The wire.
+    pub link: Link,
+    /// Points in scene units, from the output to the input.
+    #[serde(with = "clipboard::points")]
+    pub points: Vec<Point>,
 }
 
 /// A named, non-overlapping set of node IDs. Its frame follows the members.
@@ -140,6 +153,8 @@ pub struct Graph {
     index: SpatialIndex,
     wires: SpatialIndex,
     incident: HashMap<u64, Vec<usize>>,
+    /// By the input that the wire ends at.
+    routes: HashMap<Socket, Vec<Point>>,
 }
 impl Scene for Graph {
     fn bounds(&self) -> Rect {
@@ -194,17 +209,15 @@ impl Graph {
         );
         let mut bounds = index.bounds();
         for group in &groups {
-            let mut rect = Rect::ZERO;
+            let mut rect: Option<Rect> = None;
             for id in &group.members {
                 let i = *ids.get(id).ok_or(GraphError::InvalidGroup)?;
                 if !seen.insert(*id) {
                     return Err(GraphError::InvalidGroup);
                 }
-                rect = rect.union(nodes[i].rect);
+                rect = Some(rect.map_or(nodes[i].rect, |r| r.union(nodes[i].rect)));
             }
-            if rect.is_empty() {
-                return Err(GraphError::InvalidGroup);
-            }
+            let rect = rect.ok_or(GraphError::InvalidGroup)?;
             bounds = bounds.union(astra_style::GraphStyle::group_frame(rect));
         }
         let mut graph = Self {
@@ -217,9 +230,9 @@ impl Graph {
             index,
             wires: SpatialIndex::default(),
             incident: HashMap::new(),
+            routes: HashMap::new(),
         };
         let mut occupied = HashSet::new();
-        let mut boxes = Vec::with_capacity(graph.links.len());
         for (i, &link) in graph.links.iter().enumerate() {
             if !graph.compatible(link) {
                 return Err(GraphError::InvalidLink);
@@ -227,17 +240,70 @@ impl Graph {
             if !occupied.insert(link.to) {
                 return Err(GraphError::Occupied);
             }
-            let a = graph.node(link.from.node).unwrap().rect;
-            let b = graph.node(link.to.node).unwrap().rect;
-            // Control points can extend in the opposite direction for a return wire.
-            let reach = (a.max.x - b.x()).max(0.) * 0.5;
-            boxes.push((i as u64, a.union(b).inflate(reach, 0.)));
             for id in [link.from.node, link.to.node] {
                 graph.incident.entry(id).or_default().push(i);
             }
         }
-        graph.wires = SpatialIndex::new(boxes);
+        graph.index_wires();
         Ok(graph)
+    }
+    fn index_wires(&mut self) {
+        let boxes = self.links.iter().enumerate().map(|(i, link)| {
+            let a = self.node(link.from.node).unwrap().rect;
+            let b = self.node(link.to.node).unwrap().rect;
+            // Control points can extend in the opposite direction for a return wire.
+            let mut reach = (a.max.x - b.x()).max(0.) * 0.5;
+            let mut area = a.union(b);
+            let points = self.route(*link);
+            for p in points {
+                area = reaching(area, *p);
+            }
+            if !points.is_empty() {
+                reach = reach.max(area.width() * 0.5);
+            }
+            (i as u64, area.inflate(reach, 0.))
+        });
+        self.wires = SpatialIndex::new(boxes.collect::<Vec<_>>());
+    }
+    /// Lead wires through points. Routes of wires that do not exist are left out, so an
+    /// edited graph can take those of the graph before.
+    #[must_use]
+    pub fn routed(mut self, routes: Vec<Route>) -> Self {
+        let links: HashSet<Link> = self.links.iter().copied().collect();
+        let usable = |p: &Point| p.x.abs() <= 10_000_000. && p.y.abs() <= 10_000_000.;
+        self.routes = routes
+            .into_iter()
+            .filter(|r| !r.points.is_empty() && links.contains(&r.link))
+            .filter(|r| r.points.iter().all(usable))
+            .map(|r| (r.link.to, r.points))
+            .collect();
+        for p in self.routes.values().flatten() {
+            self.bounds = reaching(self.bounds, *p);
+        }
+        self.index_wires();
+        self
+    }
+    /// The points that a wire passes. Empty for a direct one.
+    pub fn route(&self, link: Link) -> &[Point] {
+        self.routes.get(&link.to).map_or(&[], Vec::as_slice)
+    }
+    /// Every wire that is not direct, in the order of the links.
+    pub fn routes(&self) -> Vec<Route> {
+        self.routes_moved(&Selection::new(), Vec2::ZERO)
+    }
+    /// The same, after these nodes moved. The points of a wire go with them if both of its
+    /// ends do.
+    pub fn routes_moved(&self, ids: &Selection, delta: Vec2) -> Vec<Route> {
+        let bent = self.links.iter().filter(|l| !self.route(**l).is_empty());
+        bent.map(|&link| {
+            let along = ids.contains(&link.from.node) && ids.contains(&link.to.node);
+            let delta = if along { delta } else { Vec2::ZERO };
+            Route {
+                link,
+                points: self.route(link).iter().map(|&p| p + delta).collect(),
+            }
+        })
+        .collect()
     }
     /// Nodes in stable paint order.
     pub fn nodes(&self) -> &[Node] {
@@ -272,6 +338,14 @@ impl Graph {
     }
 }
 
+/// `area`, grown to hold a point.
+fn reaching(area: Rect, p: Point) -> Rect {
+    Rect {
+        min: Point::new(area.x().min(p.x), area.y().min(p.y)),
+        max: Point::new(area.max.x.max(p.x), area.max.y.max(p.y)),
+    }
+}
+
 /// One request per completed command. Ignoring it leaves the snapshot unchanged.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Edit {
@@ -281,6 +355,8 @@ pub enum Edit {
     Connect(Link),
     /// Remove this wire.
     Disconnect(Link),
+    /// Lead this wire through these points, or directly if there are none.
+    Route(Route),
     /// Remove nodes and incident links as one edit.
     Delete(Selection),
     /// Duplicate a subgraph, including its internal wires.
@@ -308,6 +384,9 @@ pub enum Edit {
     Ungroup(Selection),
     /// Add a note centred at a scene point.
     Comment(Point, String),
+    /// Fold a card so that it shows no picture, or unfold it. Sent by the arrow that cards
+    /// have in the editor look.
+    Fold(u64),
     /// Replace the text of an existing note.
     SetComment(u64, String),
     /// Undo one edit in the current document.

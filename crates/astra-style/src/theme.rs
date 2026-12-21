@@ -28,6 +28,9 @@ pub enum Look {
     /// The reference application's: outlined cards, flat boxes, solid value fills and a
     /// bevelled drop-down button. Used to compare Astra with it pixel by pixel.
     Reference,
+    /// For dense professional tools: flat, square-cut and neutral, with values underlined
+    /// instead of filled and 1 px outlines instead of shadows.
+    Editor,
 }
 
 /// The colours a theme author chooses. Every other tone is derived from these.

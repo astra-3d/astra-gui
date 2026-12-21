@@ -146,7 +146,7 @@ impl Widget for CheckBox {
     }
 
     fn label(&self) -> Option<String> {
-        Some(self.label.get_untracked())
+        Some(self.label.get_untracked()).filter(|l| !l.is_empty())
     }
 
     fn value(&self) -> Option<String> {

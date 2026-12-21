@@ -24,13 +24,15 @@
 //! it is drawn. Widgets must not hard-code a colour or a metric; they read them from here.
 
 mod canvas;
-pub use canvas::{CanvasStyle, GraphStyle, PortRows};
+pub use canvas::{CanvasStyle, GraphStyle, GridLines, PortRows, SplitCards};
 mod chrome;
 mod document;
 mod dropdown;
+mod editor;
 mod editors;
 pub use document::DocumentStyle;
 pub use dropdown::DropdownStyle;
+pub use editor::EditorTones;
 pub use editors::EditorStyle;
 mod palette;
 mod scale;
@@ -50,5 +52,5 @@ pub use tree::TreeStyle;
 pub use widgets::{
     ButtonStyle, CardStyle, CheckStyle, ComboStyle, DropIndicator, FrameStyle, Interaction,
     LabelStyle, NumberFieldStyle, PanelStyle, PopupStyle, RangeBarStyle, ScrollBarStyle,
-    SliderStyle, Styles, TextFieldStyle, TextRole, ToggleStyle, TooltipStyle,
+    SliderStyle, Styles, TextFieldStyle, TextRole, ToggleStyle, TooltipStyle, Underline,
 };

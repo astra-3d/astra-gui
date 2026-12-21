@@ -33,6 +33,7 @@ fn node(id: u64, kind: usize, at: Point) -> Node {
         rect: Rect::from_xywh(at.x, at.y, 148., 106.),
         inputs: vec![Port::new("Height"); inputs],
         outputs: vec![Port::new("Height"); usize::from(kind != OUTPUT)],
+        folded: false,
     }
 }
 fn link(from: u64, to: u64, port: usize) -> Link {
@@ -167,6 +168,7 @@ impl State {
         let mut selection = current.selected.clone();
         let mut comments = current.graph.comments().to_vec();
         let mut groups = current.graph.groups().to_vec();
+        let mut routes = current.graph.routes();
         let id = nodes
             .iter()
             .map(|n| n.id)
@@ -176,6 +178,7 @@ impl State {
             + 1;
         match edit {
             Edit::Move(ids, delta) => {
+                routes = current.graph.routes_moved(&ids, delta);
                 for c in comments.iter_mut().filter(|c| ids.contains(&c.id)) {
                     c.rect = c.rect.translate(delta);
                 }
@@ -191,6 +194,10 @@ impl State {
                 links.push(l);
             }
             Edit::Disconnect(l) => links.retain(|wire| *wire != l),
+            Edit::Route(route) => {
+                routes.retain(|r| r.link != route.link);
+                routes.push(route);
+            }
             Edit::Delete(ids) => {
                 nodes.retain(|n| !ids.contains(&n.id));
                 comments.retain(|c| !ids.contains(&c.id));
@@ -245,6 +252,7 @@ impl State {
                 comments.extend(copy.comments);
                 groups.extend(copy.groups);
                 links.extend(copy.links);
+                routes.extend(copy.routes);
             }
             Edit::Group(mut members, title) => {
                 members.retain(|&id| current.graph.node(id).is_some());
@@ -295,12 +303,14 @@ impl State {
             && links == current.graph.links()
             && groups == current.graph.groups()
             && comments == current.graph.comments()
+            && routes == current.graph.routes()
         {
             return;
         }
         let Ok(graph) = Graph::annotated(nodes, links, groups, comments) else {
             return;
         };
+        let graph = graph.routed(routes);
         if connecting && order(&graph).is_none() {
             return;
         }

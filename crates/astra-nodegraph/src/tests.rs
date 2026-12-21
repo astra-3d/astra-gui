@@ -15,6 +15,7 @@ fn nodes() -> Vec<Node> {
             category: "Land".into(),
             inputs: vec![Port::new("Height")],
             outputs: vec![Port::new("Height")],
+            folded: false,
         })
         .collect()
 }
@@ -132,6 +133,197 @@ fn replacing_a_wire_is_only_a_request_and_cancellation_keeps_it() {
     button(&mut u, PointerButton::Secondary, true);
     button(&mut u, PointerButton::Secondary, false);
     assert_eq!(edits.get().last(), Some(&Edit::Disconnect(link(1, 2))));
+}
+#[test]
+fn a_double_click_bends_a_wire_and_its_point_can_be_dragged_and_removed() {
+    let (mut u, edits, graph) = ui();
+    let wire = link(1, 2);
+    let click = |u: &mut Ui| {
+        button(u, PointerButton::Primary, true);
+        button(u, PointerButton::Primary, false);
+    };
+    point(&mut u, 380., 115.);
+    click(&mut u);
+    assert!(edits.get().is_empty(), "one click only selects");
+    click(&mut u);
+    let bent = |x, y| Route {
+        link: wire,
+        points: vec![Point::new(x, y)],
+    };
+    assert_eq!(edits.get(), vec![Edit::Route(bent(380., 115.))]);
+    graph.set(Rc::new(
+        Graph::new(nodes(), vec![wire])
+            .unwrap()
+            .routed(vec![bent(380., 115.)]),
+    ));
+    u.frame(Duration::ZERO);
+    u.frame(Duration::from_secs(2));
+    // Escape leaves the point where it was, a release asks for the new place.
+    for last in [NamedKey::Escape, NamedKey::Shift] {
+        point(&mut u, 381., 116.);
+        button(&mut u, PointerButton::Primary, true);
+        point(&mut u, 380., 215.);
+        u.frame(Duration::ZERO);
+        key(&mut u, last);
+        button(&mut u, PointerButton::Primary, false);
+    }
+    assert_eq!(edits.get().len(), 2);
+    assert_eq!(edits.get()[1], Edit::Route(bent(380., 215.)));
+    point(&mut u, 380., 115.);
+    button(&mut u, PointerButton::Secondary, true);
+    button(&mut u, PointerButton::Secondary, false);
+    let direct = Route {
+        link: wire,
+        points: vec![],
+    };
+    assert_eq!(edits.get().last(), Some(&Edit::Route(direct)));
+}
+#[test]
+fn routes_belong_to_wires_and_follow_their_nodes() {
+    let route = |link, y| Route {
+        link,
+        points: vec![Point::new(380., y)],
+    };
+    let far = route(link(1, 2), 900.);
+    let graph = Graph::new(nodes(), vec![link(1, 2)]).unwrap();
+    assert_eq!(astra_canvas::Scene::bounds(&graph).max.y, 150.);
+    let unusable = route(link(1, 2), f32::NAN);
+    let graph = graph.routed(vec![unusable, far.clone(), route(link(0, 1), 80.)]);
+    let kept = graph.routes();
+    assert_eq!(kept.len(), 1, "there is no wire from 0 to 1");
+    assert_eq!(kept[0], far);
+    assert_eq!(astra_canvas::Scene::bounds(&graph).max.y, 900.);
+    let down = Vec2::new(0., 10.);
+    assert_eq!(
+        graph.routes_moved(&Selection::from([1, 2]), down),
+        [route(link(1, 2), 910.)]
+    );
+    assert_eq!(graph.routes_moved(&Selection::from([1]), down), [far]);
+    let all = graph.fragment(&Selection::from([0, 1, 2]));
+    let read = Fragment::from_clipboard(&all.clipboard_text().unwrap()).unwrap();
+    assert_eq!(read, all);
+    let copy = read.placed(10, down).unwrap();
+    assert_eq!(copy.routes, [route(link(11, 12), 910.)]);
+}
+/// The frame of a group that is far from the origin does not reach back to it.
+#[test]
+fn a_group_adds_only_its_frame_to_the_bounds() {
+    let group = Group {
+        title: "Far".into(),
+        members: Selection::from([1, 2]),
+    };
+    let graph = Graph::annotated(nodes()[1..].to_vec(), vec![], vec![group], vec![]).unwrap();
+    let bounds = astra_canvas::Scene::bounds(&graph);
+    assert!(bounds.x() > 200. && bounds.y() > 0., "{bounds:?}");
+}
+/// An editor in the editor look with nodes that are large enough for its cards.
+fn split_ui(build: impl FnOnce(GraphEditor) -> GraphEditor) -> (Ui, Signal<Vec<Edit>>) {
+    let mut all = nodes();
+    for n in &mut all {
+        n.rect = Rect::from_xywh(20. + n.id as f32 * 200., 60., 160., 120.);
+    }
+    let group = Group {
+        title: "Terrain".into(),
+        members: Selection::from([0, 1]),
+    };
+    let graph = Graph::annotated(all, vec![link(1, 2)], vec![group], vec![]).unwrap();
+    let edits = signal(vec![]);
+    let editor = GraphEditor::new(
+        signal(Rc::new(graph)),
+        signal(Some(Camera::new(Point::new(300., 150.), 1.))),
+        signal(Selection::new()),
+        |_, _, _| {},
+        move |edit| edits.update(|v| v.push(edit)),
+    );
+    let theme = astra_style::Theme::editor_dark();
+    let mut u = Ui::with_theme(FontSystem::without_system_fonts(), theme, build(editor));
+    u.set_size(Size::new(600., 300.));
+    u.frame(Duration::ZERO);
+    (u, edits)
+}
+#[test]
+fn the_arrow_of_a_card_folds_it_and_the_dots_of_a_group_open_its_menu() {
+    let (mut u, edits) = split_ui(|e| e);
+    let styles = astra_style::Styles::new(astra_style::Theme::editor_dark());
+    let s = astra_style::GraphStyle::resolve(&styles);
+    let cards = s.split.as_ref().unwrap();
+    let card = Rect::from_xywh(20., 60., 160., 120.);
+    let arrow = cards.arrow(card, s.header, 1.);
+    click(&mut u, arrow.x, arrow.y);
+    assert_eq!(edits.get(), [Edit::Fold(0)]);
+    // Beside the arrow a press belongs to the card.
+    click(&mut u, 80., arrow.y);
+    assert_eq!(edits.get().len(), 1);
+    let frame = s.frame(card.union(Rect::from_xywh(220., 60., 160., 120.)));
+    let dots = cards.dots(frame, 1.);
+    click(&mut u, dots.x, dots.y);
+    assert_eq!(u.layers().len(), 1);
+    for k in [NamedKey::ArrowDown, NamedKey::ArrowDown, NamedKey::Enter] {
+        key(&mut u, k);
+        u.frame(Duration::ZERO);
+    }
+    let members = Selection::from([0, 1]);
+    assert_eq!(edits.get().last(), Some(&Edit::Ungroup(members)));
+}
+#[test]
+fn the_hand_moves_the_view_and_leaves_the_nodes() {
+    let hand = signal(true);
+    let view = signal(None);
+    let (mut u, edits) = split_ui(|e| e.hand(hand).view(view));
+    let drag = |u: &mut Ui| {
+        point(u, 80., 120.);
+        button(u, PointerButton::Primary, true);
+        point(u, 110., 130.);
+        u.frame(Duration::ZERO);
+        button(u, PointerButton::Primary, false);
+        u.frame(Duration::ZERO);
+    };
+    let center = || view.get().unwrap().1.center;
+    drag(&mut u);
+    assert_eq!(center(), Point::new(270., 140.));
+    assert!(edits.get().is_empty());
+    hand.set(false);
+    drag(&mut u);
+    assert_eq!(center(), Point::new(270., 140.));
+    assert!(matches!(edits.get()[..], [Edit::Move(..)]));
+}
+#[test]
+fn an_application_can_bring_its_own_picker() {
+    let offers = signal(vec![]);
+    let types = |title: &str, input: &str| NodeType {
+        category: "Land".into(),
+        title: title.into(),
+        inputs: vec![Port::new(input)],
+        outputs: vec![],
+    };
+    let (mut u, _) = split_ui(|e| {
+        e.node_types(vec![types("Hills", "Height"), types("Paint", "Colour")])
+            .custom_picker(move |_, found| offers.set(found))
+    });
+    u.set_focus(Some(u.root()));
+    key(&mut u, NamedKey::Insert);
+    let kinds: Vec<usize> = offers.get().iter().map(|o| o.0).collect();
+    assert_eq!(kinds, [0, 1]);
+    // A link dropped on nothing is offered only what it fits.
+    let styles = astra_style::Styles::new(astra_style::Theme::editor_dark());
+    let s = astra_style::GraphStyle::resolve(&styles);
+    point(&mut u, 580., 60. + s.split.as_ref().unwrap().ports[0]);
+    button(&mut u, PointerButton::Primary, true);
+    point(&mut u, 590., 280.);
+    button(&mut u, PointerButton::Primary, false);
+    let found = offers.get();
+    assert_eq!(found.len(), 1);
+    assert!(matches!(
+        found[0],
+        (
+            0,
+            Edit::AddConnected {
+                kind: 0,
+                port: 0,
+                ..
+            }
+        )
+    ));
 }
 #[test]
 fn move_delete_and_picker_send_one_command_each() {
@@ -446,6 +638,7 @@ fn listed_ports_connect_on_their_own_rows() {
             Port::named("Height", "mask"),
         ],
         outputs: vec![Port::named("Height", "output")],
+        folded: false,
     };
     let graph = signal(Rc::new(
         Graph::new(vec![node(0, 20.), node(1, 300.)], vec![]).unwrap(),

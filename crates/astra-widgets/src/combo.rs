@@ -401,7 +401,7 @@ fn paint_chevron(list: &mut DisplayList, boxed: Rect, style: &ComboStyle) -> Rec
         Point::new(c.x, bottom),
         Point::new(c.x + width / 2.0, top),
     ];
-    list.polyline(&points, 1.5, style.arrow);
+    list.polyline(&points, style.arrow_stroke, style.arrow);
     area
 }
 

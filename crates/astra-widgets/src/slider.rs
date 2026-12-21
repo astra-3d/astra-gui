@@ -23,6 +23,8 @@ use crate::number::NumberField;
 /// - With focus: arrows step by [`step`](Self::step), ten times with Shift held and, on
 ///   a slider without a step, a tenth with Alt; Page Up and Page Down by a tenth of the range; Home and End go to
 ///   the ends.
+/// - In a look that underlines the value instead of filling the row, dragging moves the
+///   value from where it is, ten times finer with Shift held, and a click edits it.
 /// - Values snap to the step when one is set, and are shown with
 ///   [`precision`](Self::precision) decimals.
 #[derive(Debug)]
@@ -30,6 +32,8 @@ pub struct Slider {
     field: NumberField,
     drag_start: Option<f64>,
     last_press: Option<f64>,
+    /// Where a drag that moves the value from where it is began, and whether it moved.
+    scrub: Option<(f32, bool)>,
     label_cache: TextCache,
     value_cache: TextCache,
     sample_cache: TextCache,
@@ -47,6 +51,7 @@ impl Slider {
             field: NumberField::new(label, value, range),
             drag_start: None,
             last_press: None,
+            scrub: None,
             label_cache: TextCache::default(),
             value_cache: TextCache::default(),
             sample_cache: TextCache::default(),
@@ -66,6 +71,13 @@ impl Slider {
     #[must_use]
     pub fn precision(mut self, decimals: usize) -> Self {
         self.field.spec.precision = decimals;
+        self
+    }
+    /// Show only the number, at the left, for a label that stands outside the slider. The
+    /// label remains the slider's accessible name.
+    #[must_use]
+    pub fn unlabelled(mut self) -> Self {
+        self.field = self.field.unlabelled();
         self
     }
     /// Text after the number, such as `°` or ` km`.
@@ -88,6 +100,68 @@ impl Slider {
         self.field.loading = loading.into();
         self
     }
+    /// A drag from the value as it was, over the field's width for the whole range and a
+    /// tenth as fast with Shift held.
+    fn scrub_to(&mut self, cx: &EventCx<'_>, x: f32) {
+        /// Movement below this is an unsteady click.
+        const SLACK: f32 = 3.;
+        let (Some((from, moved)), Some(start)) = (&mut self.scrub, self.drag_start) else {
+            return;
+        };
+        *moved |= (x - *from).abs() >= SLACK;
+        if *moved {
+            let spec = &self.field.spec;
+            let slow = if cx.modifiers().shift { 0.1 } else { 1. };
+            let by = f64::from((x - *from) / cx.rect().width().max(1.)) * slow;
+            let to = start + by * (spec.max - spec.min);
+            self.field.value.set_if_changed(spec.snap(to));
+        }
+    }
+    /// The value as a line along the bottom, the number at the left.
+    fn paint_underlined(
+        &mut self,
+        cx: &mut PaintCx<'_>,
+        style: &SliderStyle,
+        line: astra_style::Underline,
+    ) {
+        let rect = cx.rect();
+        let value = self.field.value.get();
+        paint_frame(cx.list(), rect, &style.frame);
+        let (across, up) = line.inset;
+        let length = (rect.width() - 2. * across) * self.field.spec.fraction(value);
+        if length > 0. {
+            cx.list().fill_rounded_rect(
+                Rect::from_xywh(
+                    rect.x() + across,
+                    rect.max.y - up - line.width,
+                    length.round().max(line.width),
+                    line.width,
+                ),
+                style.fill_radius,
+                line.color,
+            );
+        }
+        let c = Point::new(rect.max.x - line.arrow * 0.75, rect.center().y);
+        let half = line.arrow / 2.;
+        let arrow = Rect::new(c.x - half, c.y - half, c.x + half, c.y + half);
+        crate::Icon::CHEVRON_RIGHT.paint(cx.list(), arrow, style.label_color);
+        let text = self.field.spec.display(value);
+        let number = self.value_cache.get(cx.fonts(), &text, &style.text);
+        let mut left = rect.x() + style.value_inset;
+        cx.list().push_clip(rect);
+        if !self.field.unlabelled {
+            let label = self.field.label.get();
+            let right = arrow.x() - 2. - number.size().width;
+            let room = right - left - style.label_inset;
+            let label = (self.label_cache).get_elided(cx.fonts(), &label, &style.text, room);
+            let origin = text_origin(rect, &label, left);
+            cx.list().text(origin, &label, style.label_color);
+            left = right;
+        }
+        let origin = text_origin(rect, &number, left);
+        cx.list().text(origin, &number, style.value_color);
+        cx.list().pop_clip();
+    }
     fn set_from_x(&self, cx: &EventCx<'_>, x: f32) {
         let border = cx.styles().theme.metrics.border_width;
         let track = cx.rect().inflate(-border, -border);
@@ -99,12 +173,13 @@ impl Slider {
 impl Widget for Slider {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
         let style = SliderStyle::resolve(&cx.styles(), Default::default());
-        let label = self.field.label.get();
-        let label_w = self
-            .label_cache
-            .get(cx.fonts(), &label, &style.text)
-            .size()
-            .width;
+        let label_w = if self.field.unlabelled {
+            0.
+        } else {
+            let label = self.field.label.get();
+            let layout = self.label_cache.get(cx.fonts(), &label, &style.text);
+            layout.size().width
+        };
         let sample = self
             .field
             .spec
@@ -129,6 +204,9 @@ impl Widget for Slider {
         let state = interaction(cx, self.field.disabled.get(), false);
         let styles = cx.styles();
         let mut style = SliderStyle::resolve(&styles, state);
+        if let Some(line) = style.underline {
+            return self.paint_underlined(cx, &style, line);
+        }
         let (hover, press) = self.tweens.update(cx, &styles, state);
         let rest = SliderStyle::resolve(
             &styles,
@@ -222,7 +300,9 @@ impl Widget for Slider {
         match event {
             Event::PointerMove { position } => {
                 cx.set_cursor(CursorIcon::ResizeHorizontal);
-                if self.drag_start.is_some() {
+                if self.scrub.is_some() {
+                    self.scrub_to(cx, position.x);
+                } else if self.drag_start.is_some() {
                     self.set_from_x(cx, position.x);
                 }
                 Propagation::Stop
@@ -242,6 +322,11 @@ impl Widget for Slider {
                 }
                 self.drag_start = Some(self.field.value.get_untracked());
                 self.last_press = self.drag_start;
+                let style = SliderStyle::resolve(&cx.styles(), Default::default());
+                if style.underline.is_some() {
+                    self.scrub = Some((position.x, false));
+                    return Propagation::Stop;
+                }
                 self.set_from_x(cx, position.x);
                 Propagation::Stop
             }
@@ -250,6 +335,10 @@ impl Widget for Slider {
                 ..
             } => {
                 self.drag_start = None;
+                if let Some((_, false)) = self.scrub.take() {
+                    self.last_press = None;
+                    self.field.begin(cx);
+                }
                 Propagation::Stop
             }
             Event::FocusOut | Event::WindowFocusLost => {
@@ -257,6 +346,7 @@ impl Widget for Slider {
                     self.field.value.set_if_changed(start);
                 }
                 self.last_press = None;
+                self.scrub = None;
                 Propagation::Continue
             }
             Event::Key(k) if k.pressed => {
@@ -265,6 +355,7 @@ impl Widget for Slider {
                     && let Some(v) = self.drag_start.take()
                 {
                     self.field.value.set_if_changed(v);
+                    self.scrub = None;
                 } else if self.drag_start.is_none()
                     && (k.key.is(NamedKey::Enter)
                         || k.key.is(NamedKey::F2)

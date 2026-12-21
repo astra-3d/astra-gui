@@ -37,8 +37,8 @@ pub struct Styles {
 
 impl Styles {
     /// Whether controls are drawn in Astra's own design.
-    pub(crate) fn is_astra(&self) -> bool {
-        self.theme.look == Look::Astra
+    pub(crate) fn is_modern(&self) -> bool {
+        self.theme.look != Look::Reference
     }
 
     /// Derives the palette for `theme`.
@@ -145,9 +145,12 @@ impl FrameStyle {
     /// reference look it is the same flat box as a field's.
     #[must_use]
     pub fn raised(styles: &Styles, state: Interaction) -> Self {
+        if let Some(t) = styles.editor() {
+            return t.raised(styles, state);
+        }
         let p = &styles.palette;
         let mut frame = Self::control(styles, state);
-        if !styles.is_astra() {
+        if !styles.is_modern() {
             // Measured: push buttons and combo boxes are outlined in the border colour.
             frame.border = p.anchors.border;
             return frame;
@@ -180,6 +183,12 @@ impl FrameStyle {
     #[must_use]
     pub fn toggled(styles: &Styles, state: Interaction) -> Self {
         let mut frame = Self::raised(styles, state);
+        if state.selected
+            && !state.disabled
+            && let Some(t) = styles.editor()
+        {
+            return t.lit(styles, state);
+        }
         if state.selected && !state.disabled {
             let accent = styles.palette.anchors.accent;
             frame.background = if state.pressed {
@@ -196,6 +205,9 @@ impl FrameStyle {
     /// The default control frame.
     #[must_use]
     pub fn control(styles: &Styles, state: Interaction) -> Self {
+        if let Some(t) = styles.editor() {
+            return t.field(styles, state);
+        }
         let (m, p) = (&styles.theme.metrics, &styles.palette);
         let background = if state.disabled {
             p.field.mix(p.anchors.surface, 0.5)
@@ -206,7 +218,7 @@ impl FrameStyle {
         } else {
             p.field
         };
-        let astra = styles.is_astra();
+        let astra = styles.is_modern();
         Self {
             background,
             // Astra marks focus with an accent outline inside a soft halo.
@@ -253,7 +265,10 @@ impl ButtonStyle {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
         Self {
             frame: FrameStyle::toggled(styles, state),
-            text: styles.theme.typography.body.clone(),
+            text: match styles.theme.look {
+                Look::Editor => crate::editor::button_text(styles),
+                _ => styles.theme.typography.body.clone(),
+            },
             text_color: if state.disabled {
                 p.text_disabled
             } else if state.selected {
@@ -303,6 +318,11 @@ impl ButtonStyle {
         let p = &styles.palette;
         let mut style = Self::resolve(styles, state);
         if state.disabled {
+            return style;
+        }
+        if let Some(t) = styles.editor() {
+            style.frame = t.lit(styles, state);
+            style.text_color = p.on_accent;
             return style;
         }
         let accent = p.anchors.accent;
@@ -356,6 +376,23 @@ pub struct SliderStyle {
     pub value_inset: f32,
     /// Preferred height.
     pub height: f32,
+    /// Shows the value as a line along the bottom instead of a fill. The value then stands
+    /// at the left, and dragging moves it from where it is instead of to the pointer; a
+    /// click edits it as text.
+    pub underline: Option<Underline>,
+}
+
+/// A value shown as a line along the bottom of a field.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Underline {
+    /// Colour of the line.
+    pub color: Color,
+    /// Thickness.
+    pub width: f32,
+    /// From the ends and from the bottom edge.
+    pub inset: (f32, f32),
+    /// Size of the arrow at the right end that tells a value can be dragged.
+    pub arrow: f32,
 }
 
 impl SliderStyle {
@@ -368,8 +405,11 @@ impl SliderStyle {
         } else {
             p.anchors.text
         };
+        if let Some(t) = styles.editor() {
+            return t.slider(styles, state);
+        }
         let active = state.pressed || state.hovered;
-        if styles.is_astra() {
+        if styles.is_modern() {
             let a = &p.anchors;
             let tone = match (state.disabled, active) {
                 (true, _) => 0.10,
@@ -412,6 +452,7 @@ impl SliderStyle {
                 label_inset: m.control_padding,
                 value_inset: m.control_padding,
                 height: m.control_height,
+                underline: None,
             };
         }
         let fill = if state.disabled {
@@ -454,6 +495,7 @@ impl SliderStyle {
             label_inset: m.control_padding + 0.5,
             value_inset: m.control_padding,
             height: m.control_height,
+            underline: None,
         }
     }
 }
@@ -490,6 +532,8 @@ pub struct ComboStyle {
     pub arrow: Color,
     /// Width and height of the arrow, a downward triangle.
     pub arrow_size: (f32, f32),
+    /// Thickness of the lines of a chevron.
+    pub arrow_stroke: f32,
     /// Width of the drop-down button at the box's right end.
     pub button_width: f32,
     /// The drop-down button's light top and left edge.
@@ -513,7 +557,10 @@ impl ComboStyle {
             p.anchors.text
         };
         let frame = FrameStyle::raised(styles, state);
-        if styles.is_astra() {
+        if let Some(t) = styles.editor() {
+            return t.combo(styles, state);
+        }
+        if styles.is_modern() {
             let a = &p.anchors;
             return Self {
                 frame,
@@ -533,6 +580,7 @@ impl ComboStyle {
                     a.text_muted
                 },
                 arrow_size: (8.0, 4.0),
+                arrow_stroke: 1.5,
                 button_width: 28.0,
                 button_light: Color::TRANSPARENT,
                 button_shade: Color::TRANSPARENT,
@@ -553,6 +601,7 @@ impl ComboStyle {
             arrow: text_color.mix(p.field, 0.37),
             // Measured: 8 px wide at a top edge on a half pixel, 4 px to the apex.
             arrow_size: (8.0, 4.0),
+            arrow_stroke: 1.5,
             // Measured: a raised 15 px button inside the right end, bevelled light at the
             // top and left (#565656), dark at the bottom and right (#323232, #191919).
             button_width: 15.0,
@@ -569,6 +618,10 @@ impl ComboStyle {
     /// it, and is a little smaller.
     #[must_use]
     pub fn overlay(mut self, styles: &Styles) -> Self {
+        if styles.theme.look == Look::Editor {
+            self.text = styles.theme.typography.small.clone();
+            return self;
+        }
         let base = styles.palette.anchors.text;
         self.frame.background = Color::BLACK.with_alpha(0.14);
         // Measured: the outline stays that of other boxes, and an empty box is still legible.
@@ -635,7 +688,7 @@ impl TextFieldStyle {
                 ..state
             },
         );
-        let astra = styles.is_astra();
+        let astra = styles.is_modern();
         let (selection, selected_text_color) = if astra {
             // A tint keeps the text's own colour readable over it.
             let tint = if state.focused { 0.38 } else { 0.16 };
@@ -659,7 +712,9 @@ impl TextFieldStyle {
             text_inset: if astra { m.control_padding } else { 5.0 },
             selection,
             selected_text_color,
-            caret: if astra {
+            caret: if styles.theme.look == Look::Editor {
+                p.text_strong
+            } else if astra {
                 p.anchors.accent
             } else {
                 p.anchors.text
@@ -719,7 +774,10 @@ impl PopupStyle {
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
-        if styles.is_astra() {
+        if let Some(t) = styles.editor() {
+            return t.popup(styles);
+        }
+        if styles.is_modern() {
             let dark = styles.theme.kind == ThemeKind::Dark;
             return Self {
                 background: if dark { p.raised } else { Color::WHITE },
@@ -795,8 +853,12 @@ impl CheckStyle {
     #[must_use]
     pub fn resolve(styles: &Styles, state: Interaction) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let mut frame = FrameStyle::control(styles, state);
+        if styles.theme.look == Look::Editor {
+            frame.radius = m.control_radius - 1.;
+        }
         Self {
-            frame: FrameStyle::control(styles, state),
+            frame,
             checked_background: if state.disabled {
                 p.anchors.accent.mix(p.field, 0.6)
             } else {
@@ -865,7 +927,7 @@ impl ToggleStyle {
         } else {
             (
                 p.anchors.accent,
-                if styles.is_astra() && styles.theme.kind == ThemeKind::Dark {
+                if styles.is_modern() && styles.theme.kind == ThemeKind::Dark {
                     p.anchors.text
                 } else {
                     p.anchors.text_muted
@@ -875,7 +937,7 @@ impl ToggleStyle {
             )
         };
         Self {
-            track: if styles.is_astra() && !state.disabled {
+            track: if styles.is_modern() && !state.disabled {
                 p.raised_hover.mix(p.anchors.text_muted, 0.16)
             } else {
                 frame.background
@@ -887,7 +949,7 @@ impl ToggleStyle {
             thumb_on,
             width: m.toggle_width,
             height: m.toggle_height,
-            thumb_inset: if styles.is_astra() { 3.0 } else { 2.0 },
+            thumb_inset: if styles.is_modern() { 3.0 } else { 2.0 },
             focus_ring: frame.focus_ring,
             focus_ring_width: m.focus_ring_width,
             text: styles.theme.typography.body.clone(),
@@ -931,12 +993,14 @@ impl ScrollBarStyle {
         // under the pointer and reaching it while dragged.
         let thumb = if state.pressed {
             p.anchors.text_muted
+        } else if let Some(t) = styles.editor() {
+            t.hover_border
         } else if state.hovered {
             p.anchors.border.mix(p.anchors.text_muted, 0.5)
         } else {
             p.anchors.border
         };
-        let reference = !styles.is_astra();
+        let reference = !styles.is_modern();
         // Measured: the reference's 13 px bar has frames where other bars have fills.
         let light = if state.pressed {
             p.anchors.accent
@@ -946,7 +1010,11 @@ impl ScrollBarStyle {
             p.anchors.text_muted
         };
         Self {
-            width: if reference { 13.0 } else { 6.0 },
+            width: match styles.theme.look {
+                Look::Reference => 13.0,
+                Look::Editor => 4.0,
+                Look::Astra => 6.0,
+            },
             inset: if reference { 0.0 } else { 2.0 },
             frame: reference.then_some([
                 light,
@@ -997,11 +1065,15 @@ impl TooltipStyle {
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
-        let astra = styles.is_astra();
+        let astra = styles.is_modern();
         // Reasoned, not measured: the raised surface tone, outlined like cards, in the
         // small text size.
         Self {
-            background: if astra { p.raised } else { p.surface_alt },
+            background: match styles.theme.look {
+                Look::Astra => p.raised,
+                Look::Reference => p.surface_alt,
+                Look::Editor => p.field,
+            },
             border: p.anchors.border,
             border_width: m.border_width,
             radius: if astra {
@@ -1009,7 +1081,11 @@ impl TooltipStyle {
             } else {
                 m.card_radius
             },
-            padding: if astra { (10.0, 7.0) } else { (8.0, 4.0) },
+            padding: match styles.theme.look {
+                Look::Astra => (10.0, 7.0),
+                Look::Reference => (8.0, 4.0),
+                Look::Editor => (9.0, 5.0),
+            },
             text: styles.theme.typography.small.clone(),
             text_color: p.anchors.text,
             shadow: Color::BLACK.with_alpha(0.3),
@@ -1074,7 +1150,7 @@ impl CardStyle {
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
-        if styles.is_astra() {
+        if styles.is_modern() {
             return Self {
                 background: p.anchors.surface,
                 border: p.separator,
@@ -1155,7 +1231,7 @@ impl NumberFieldStyle {
         row.frame = TextFieldStyle::resolve(styles, state).frame;
         Self {
             number_width: row.height * 3.,
-            chevrons: styles.is_astra().then_some(styles.theme.metrics.icon_size),
+            chevrons: styles.is_modern().then_some(styles.theme.metrics.icon_size),
             row,
             invalid: styles.palette.warning,
         }

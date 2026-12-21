@@ -80,11 +80,19 @@ The bottom panel edits a live terrain graph. The last Contour map node drives th
 | Undo or redo | **Cmd/Ctrl+Z**, **Cmd/Ctrl+Shift+Z** |
 | Cancel a gesture | **Escape** |
 
-## The Hesiod replica
+## Astra Terrain
 
-![The replica: node library, 3D terrain, node graph and layer panel](docs/images/replica.png)
+![Astra Terrain: node library, 3D viewport, node graph and details](docs/images/astra-terrain.png)
 
-A working node editor with the look of Hesiod, built only from Astra's public API: 246 node kinds that all compute, several graphs in a project, undo, imports and exports, background evaluation, and a 3D and a 2D viewer. The terrain algorithms are Astra's own. What works and what differs is listed in the [reference document](docs/hesiod-gui-reference.md#the-working-replica).
+A working node editor for landscapes, modelled on what Hesiod does and built only from Astra's public API: 246 node kinds that all compute, several graphs in a project, undo, imports and exports, background evaluation, and a 3D and a 2D viewer. The terrain algorithms are Astra's own. Its [design](docs/astra-terrain/) uses the **editor look**, `Theme::editor_dark`, which any Astra application can choose. What works is listed in the [reference document](docs/hesiod-gui-reference.md#astra-terrain).
+
+| In its graph | Input |
+|---|---|
+| Add a node | Drag it from the library, double-click it there or on empty canvas, or drop a link on empty canvas |
+| Lead a link around something | Double-click the link, then drag the point; right-click removes it |
+| Fold a card | Click the arrow in its title |
+| Rename or dissolve a group | Click the dots in its title |
+| Change a number | Drag across it, or click it to type |
 
 ## Layout
 
@@ -92,10 +100,10 @@ A working node editor with the look of Hesiod, built only from Astra's public AP
 |---|---|
 | `crates/astra` | The facade crate applications depend on |
 | `crates/astra-*` | One crate per layer; see [docs/architecture.md](docs/architecture.md) |
-| `apps/showcase` | The studio, offline chat demo, widget gallery and Hesiod replica |
+| `apps/showcase` | The studio, offline chat demo, widget gallery and Astra Terrain |
 | `tools/parity` | Pixel comparison of a render against a reference capture |
-| `assets/` | Bundled third-party files (the Noto Sans font), with provenance and licences |
-| `docs/` | Architecture and the [Hesiod GUI reference](docs/hesiod-gui-reference.md) that defines the parity target |
+| `assets/` | Bundled third-party files (fonts), with provenance and licences |
+| `docs/` | Architecture, the design of Astra Terrain and the [Hesiod GUI reference](docs/hesiod-gui-reference.md) that defines the parity target |
 | `.claude/skills/` | Working rules for AI-assisted development |
 
 ## Build and run
@@ -106,7 +114,7 @@ Requires a stable Rust toolchain; `rust-toolchain.toml` selects it.
 cargo run --release -p showcase                         # open the studio in the default theme
 cargo run -p showcase -- --chat                         # offline chat with streaming Markdown replies
 cargo run -p showcase -- --gallery                      # controls, documents and shell widgets
-cargo run --release -p showcase -- --replica            # the working Hesiod replica
+cargo run --release -p showcase -- --terrain            # Astra Terrain, the node editor
 cargo run -p showcase -- --screenshot out.png           # render it offscreen to a PNG
 cargo run -p showcase -- --idle 10                      # count frames drawn while idle
 cargo run -p parity -- reference.png out.png --diff d.png

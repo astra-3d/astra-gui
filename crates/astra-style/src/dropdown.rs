@@ -63,6 +63,15 @@ impl DropdownStyle {
         popup.shadow = Color::BLACK.with_alpha(0.25);
         popup.shadow_offset = m.spacing;
         popup.shadow_blur = m.spacing * 3.;
+        if let Some(t) = styles.editor() {
+            popup = t.popup(styles);
+            popup.max_rows = usize::MAX;
+        }
+        // Six between an icon and its name, like on the buttons.
+        let icon_gap = match styles.editor() {
+            Some(_) => 2. * m.control_radius,
+            None => m.control_radius,
+        };
         let line_step = (popup.text.size + t.typography.caption.size) * 0.74;
         Self {
             detail_height: (popup.item_height + line_step + 2. * m.border_width)
@@ -75,7 +84,7 @@ impl DropdownStyle {
             search_height: m.control_height,
             icon: popup.text.size + m.border_width,
             indicator: popup.text.size,
-            icon_gap: m.control_radius,
+            icon_gap,
             caption: t.typography.caption.clone(),
             muted: a.text_muted,
             disabled: styles.palette.text_disabled,

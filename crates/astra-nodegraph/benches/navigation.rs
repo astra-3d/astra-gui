@@ -26,6 +26,7 @@ fn main() {
             rect: Rect::from_xywh(x as f32 * 208., y as f32 * 132., 132., 96.),
             inputs: vec![Port::new("Height"); 2],
             outputs: vec![Port::new("Height")],
+            folded: false,
         });
         for (port, node) in [
             if x == 0 { id + 1 } else { id - 1 },
