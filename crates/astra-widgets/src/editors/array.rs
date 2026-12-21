@@ -27,14 +27,12 @@ pub struct ArrayEditor<const ROWS: usize, const COLS: usize> {
     value: Signal<Mask<ROWS, COLS>>,
     disabled: Prop<bool>,
     brush: Prop<f64>,
+    size: Prop<f64>,
+    square: bool,
     selected: Cell,
     hover: Option<Cell>,
     stroke: Option<Stroke<ROWS, COLS>>,
     tweens: StateTweens,
-}
-
-fn grid(r: Rect, s: &EditorStyle) -> Rect {
-    Rect::new(r.x(), r.y() + s.header, r.max.x, r.max.y)
 }
 
 impl<const R: usize, const C: usize> ArrayEditor<R, C> {
@@ -45,6 +43,8 @@ impl<const R: usize, const C: usize> ArrayEditor<R, C> {
             value,
             disabled: false.into(),
             brush: Prop::Fixed(1.),
+            size: Prop::Fixed(1.),
+            square: false,
             selected: (0, 0),
             hover: None,
             stroke: None,
@@ -55,6 +55,19 @@ impl<const R: usize, const C: usize> ArrayEditor<R, C> {
     #[must_use]
     pub fn brush(mut self, brush: impl Into<Prop<f64>>) -> Self {
         self.brush = brush.into();
+        self
+    }
+    /// Set the diameter of the brush in cells, 1 at first. It is round and also erases.
+    #[must_use]
+    pub fn brush_size(mut self, cells: impl Into<Prop<f64>>) -> Self {
+        self.size = cells.into();
+        self
+    }
+    /// Keep cells as wide as they are high, for masks that stand for an area. The grid is
+    /// centered in the space it gets, and asks for more height than without this.
+    #[must_use]
+    pub fn square(mut self) -> Self {
+        self.square = true;
         self
     }
     /// Ignore input and skip keyboard traversal.
@@ -69,6 +82,28 @@ impl<const R: usize, const C: usize> ArrayEditor<R, C> {
             v.clamp(0., 1.) as f32
         } else {
             0.
+        }
+    }
+    fn grid(&self, r: Rect, s: &EditorStyle) -> Rect {
+        let all = Rect::new(r.x(), r.y() + s.header, r.max.x, r.max.y);
+        if !self.square || all.is_empty() || R == 0 || C == 0 {
+            return all;
+        }
+        let side = (all.width() / C as f32).min(all.height() / R as f32);
+        let (w, h) = (side * C as f32, side * R as f32);
+        let middle = all.center();
+        Rect::from_xywh(middle.x - w / 2., middle.y - h / 2., w, h)
+    }
+    /// Colours the cells under the brush.
+    fn dab(m: &mut Mask<R, C>, (i, j): Cell, radius: f64, ink: f32) {
+        let reach = radius as usize;
+        for (y, row) in m.iter_mut().enumerate().take(i + reach + 1) {
+            for (x, v) in row.iter_mut().enumerate().take(j + reach + 1) {
+                let (dy, dx) = (y.abs_diff(i) as f64, x.abs_diff(j) as f64);
+                if dx * dx + dy * dy <= radius * radius {
+                    *v = ink;
+                }
+            }
         }
     }
     fn cell(r: Rect, p: Point) -> Cell {
@@ -90,12 +125,19 @@ impl<const R: usize, const C: usize> ArrayEditor<R, C> {
         let steps = from.0.abs_diff(to.0).max(from.1.abs_diff(to.1));
         // One signal notification per pointer sample, even across a whole row.
         let mut m = self.value.get_untracked();
+        let size = self.size.get_untracked();
+        let most = R.max(C) as f64 * 2.;
+        let radius = if size.is_finite() {
+            size.clamp(1., most) / 2.
+        } else {
+            0.5
+        };
         for i in 0..=steps {
             let at = |a: usize, b: usize| {
                 let t = i as f64 / steps.max(1) as f64;
                 (a as f64 * (1. - t) + b as f64 * t).round() as usize
             };
-            m[at(from.0, to.0)][at(from.1, to.1)] = ink;
+            Self::dab(&mut m, (at(from.0, to.0), at(from.1, to.1)), radius, ink);
         }
         if let Some(d) = &mut self.stroke {
             *d.latest = m;
@@ -108,7 +150,11 @@ impl<const R: usize, const C: usize> Widget for ArrayEditor<R, C> {
         let s = EditorStyle::resolve(&cx.styles(), Default::default());
         SizeHint::new(
             Extent::expanding(s.hit * 4., s.width),
-            Extent::fixed(s.header + s.pad),
+            Extent::fixed(if self.square && R > 0 && C > 0 {
+                s.header + s.width * R as f32 / C as f32
+            } else {
+                s.header + s.pad
+            }),
         )
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
@@ -125,7 +171,7 @@ impl<const R: usize, const C: usize> Widget for ArrayEditor<R, C> {
         let state = interaction(cx, disabled, false);
         let s = EditorStyle::resolve(&styles, state);
         let (hover, press) = self.tweens.update(cx, &styles, state);
-        let area = grid(r, &s);
+        let area = self.grid(r, &s);
         cx.list().push_clip(r);
         self.heading.draw(
             cx,
@@ -193,7 +239,7 @@ impl<const R: usize, const C: usize> Widget for ArrayEditor<R, C> {
             return Propagation::Continue;
         }
         let s = EditorStyle::resolve(&cx.styles(), Default::default());
-        let r = grid(cx.rect(), &s);
+        let r = self.grid(cx.rect(), &s);
         if r.is_empty() {
             return Propagation::Continue;
         }

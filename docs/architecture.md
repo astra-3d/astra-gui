@@ -168,7 +168,7 @@ Gradient stops and curve points span the unit interval with strictly increasing 
 
 `XYPad` binds to `Signal<Point>` and `PointEditor` to `Signal<Vec<Point>>`. Positions span the unit square with positive Y pointing up, as in the curve editor. Points retain insertion order and may share coordinates. `VectorEditor` binds to `Signal<Vec2>` on the unit disk and preserves the direction when limiting length. All three project to screen coordinates only at the control boundary.
 
-`ArrayEditor` binds to a small `Signal<[[f32; COLS]; ROWS]>` mask. Row zero is at the top and column zero is at the left. Values range from zero to one. A stroke samples the brush intensity once and fills the cells between pointer samples in a single signal write per move. Spatial gestures restore the original value on Escape or focus loss unless the application has since replaced the value.
+`ArrayEditor` binds to a small `Signal<[[f32; COLS]; ROWS]>` mask. Row zero is at the top and column zero is at the left. Values range from zero to one. A stroke samples the brush intensity once and fills the cells between pointer samples in a single signal write per move. `brush_size` makes the brush a disc of several cells, and `square` keeps cells square for masks that stand for an area. Spatial gestures restore the original value on Escape or focus loss unless the application has since replaced the value.
 
 ### Property panels and paths
 

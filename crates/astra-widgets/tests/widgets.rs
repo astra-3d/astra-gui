@@ -2394,6 +2394,36 @@ mod spatial {
     }
 
     #[test]
+    fn a_wide_brush_is_round_and_square_cells_stay_square() {
+        let mask = signal([[0.; 9]; 9]);
+        let size = signal(3.);
+        let editor = ArrayEditor::new("Map", mask).square().brush_size(size);
+        let mut u = ui([editor.into()]);
+        let r = surface(&u);
+        // The whole grid fits, in the middle of the space.
+        let side = r.width().min(r.height());
+        let corner = r.center() - Vec2::new(side / 2., side / 2.);
+        let cell = |x: f32, y: f32| corner + Vec2::new(x + 0.5, y + 0.5) * (side / 9.);
+        press(&mut u, cell(4., 4.));
+        release(&mut u, cell(4., 4.));
+        let on = |m: &[[f32; 9]; 9]| m.as_flattened().iter().filter(|v| **v == 1.).count();
+        assert_eq!(on(&mask.get()), 9);
+        assert_eq!((mask.get()[3][3], mask.get()[4][6]), (1., 0.));
+        size.set(5.);
+        secondary(&mut u, cell(4., 4.), true);
+        secondary(&mut u, cell(4., 4.), false);
+        assert_eq!(on(&mask.get()), 0);
+        // At a corner only a part of the brush is on the grid.
+        press(&mut u, cell(0., 0.));
+        release(&mut u, cell(0., 0.));
+        assert_eq!(on(&mask.get()), 8);
+        size.set(f64::NAN);
+        press(&mut u, cell(8., 8.));
+        release(&mut u, cell(8., 8.));
+        assert_eq!(on(&mask.get()), 9);
+    }
+
+    #[test]
     fn brush_keyboard_edges_and_empty_masks() {
         let mask = signal([[0.; 3]; 2]);
         let mut u = ui([

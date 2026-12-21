@@ -688,6 +688,7 @@ fn inspector(light: bool) -> Element {
     let points = signal(initial_points());
     let mask = signal(initial_mask());
     let ink = signal(0.25);
+    let width = signal(1.);
     let gradient = signal(initial_gradient());
     let stop = signal(1usize);
     let curve = signal(initial_curve());
@@ -822,6 +823,13 @@ fn inspector(light: bool) -> Element {
             Section::new("Opacity mask").with([
                 ArrayEditor::new("Brush grid", mask)
                     .brush(ink)
+                    .brush_size(width)
+                    .square()
+                    .disabled(disabled)
+                    .into(),
+                Slider::new("Brush size", width, 1.0..=6.)
+                    .precision(0)
+                    .step(1.)
                     .disabled(disabled)
                     .into(),
                 Slider::new("Brush opacity", ink, 0.0..=1.)
