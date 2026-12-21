@@ -2,12 +2,12 @@
 
 use astra_core::Color;
 
-use crate::theme::{Anchors, ThemeKind};
+use crate::theme::{Anchors, Look, ThemeKind};
 
 /// Every colour widgets use, derived from a theme's [`Anchors`] by mixing two colours by
 /// a fraction (see [`Color::mix`]). Computed once per theme change.
 ///
-/// Where the reference application documents a derivation, it is used as documented.
+/// For [`Look::Reference`], where the reference application documents a derivation, it is used as documented.
 /// Tones it does not document (`field`, `field_border`, `field_hover`, `text_strong`) are
 /// mixes whose fractions were fitted to measurements of its dark preset, then given a
 /// matching rule for the light preset; each says so.
@@ -35,6 +35,10 @@ pub struct Palette {
     pub field_hover: Color,
     /// Outline of fields, slider rows and combo boxes.
     pub field_border: Color,
+    /// Interior of controls that stand up from the surface: buttons, combo boxes, popups.
+    pub raised: Color,
+    /// A raised control under the pointer.
+    pub raised_hover: Color,
     /// Something in progress.
     pub busy: Color,
     /// Errors and destructive actions.
@@ -42,10 +46,62 @@ pub struct Palette {
 }
 
 impl Palette {
-    /// Derives the palette for `kind` from `anchors`.
+    /// Derives the palette for `look` and `kind` from `anchors`.
     #[must_use]
-    pub fn derive(kind: ThemeKind, anchors: &Anchors) -> Self {
-        let a = anchors;
+    pub fn derive(look: Look, kind: ThemeKind, anchors: &Anchors) -> Self {
+        match look {
+            Look::Astra => Self::astra(kind, anchors),
+            Look::Reference => Self::reference(kind, anchors),
+        }
+    }
+
+    fn astra(kind: ThemeKind, a: &Anchors) -> Self {
+        // Text on the accent is the accent's own darkest shade, or white on a dark accent.
+        let on_accent = if a.accent.contrast(Color::WHITE) >= 3.0 {
+            Color::WHITE
+        } else {
+            a.accent.mix(Color::BLACK, 0.88)
+        };
+        match kind {
+            ThemeKind::Dark => Self {
+                anchors: *a,
+                surface_alt: a.surface.mix(Color::WHITE, 0.05),
+                hover: a.surface.mix(a.text_muted, 0.14),
+                pressed: a.surface.mix(a.text_muted, 0.24),
+                text_disabled: a.text_muted.mix(a.surface, 0.58),
+                text_strong: a.text.mix(Color::WHITE, 0.6),
+                separator: a.border.mix(a.surface, 0.4),
+                on_accent,
+                // Fields are cut into the surface, down to the base beneath it.
+                field: a.background,
+                field_hover: a.background.mix(a.surface, 0.45),
+                field_border: a.border.mix(a.background, 0.25),
+                raised: a.surface.mix(a.text_muted, 0.14),
+                raised_hover: a.surface.mix(a.text_muted, 0.24),
+                busy: Color::from_hex(0x6CB6E8),
+                warning: Color::from_hex(0xF0736A),
+            },
+            ThemeKind::Light => Self {
+                anchors: *a,
+                surface_alt: a.surface.mix(a.border, 0.25),
+                hover: a.surface.mix(a.border, 0.40),
+                pressed: a.surface.mix(a.border, 0.75),
+                text_disabled: a.text_muted.mix(a.surface, 0.55),
+                text_strong: a.text.mix(Color::BLACK, 0.6),
+                separator: a.border.mix(a.surface, 0.4),
+                on_accent,
+                field: a.surface.mix(a.background, 0.55),
+                field_hover: a.surface.mix(a.background, 0.25),
+                field_border: a.border,
+                raised: Color::WHITE,
+                raised_hover: a.surface.mix(a.background, 0.45),
+                busy: Color::from_hex(0x1F6FA8),
+                warning: Color::from_hex(0xC0392F),
+            },
+        }
+    }
+
+    fn reference(kind: ThemeKind, a: &Anchors) -> Self {
         match kind {
             ThemeKind::Dark => Self {
                 anchors: *a,
@@ -61,6 +117,8 @@ impl Palette {
                 field: a.surface.mix(Color::WHITE, 0.151),
                 field_hover: a.surface.mix(Color::WHITE, 0.20),
                 field_border: a.surface.mix(a.border, 0.833),
+                raised: a.surface.mix(Color::WHITE, 0.151),
+                raised_hover: a.surface.mix(Color::WHITE, 0.20),
                 busy: Color::from_hex(0xFFB86C),
                 warning: Color::from_hex(0xFF5555),
             },
@@ -77,6 +135,8 @@ impl Palette {
                 field: a.surface.mix(Color::WHITE, 0.60),
                 field_hover: a.surface.mix(Color::WHITE, 0.85),
                 field_border: a.border,
+                raised: a.surface.mix(Color::WHITE, 0.60),
+                raised_hover: a.surface.mix(Color::WHITE, 0.85),
                 busy: Color::from_hex(0xD9822B),
                 warning: Color::from_hex(0xD9383A),
             },
@@ -103,6 +163,15 @@ mod tests {
     use super::*;
     use crate::Theme;
 
+    fn presets() -> [Theme; 4] {
+        [
+            Theme::dark(),
+            Theme::light(),
+            Theme::reference_dark(),
+            Theme::reference_light(),
+        ]
+    }
+
     fn hex(c: Color) -> u32 {
         let [r, g, b, _] = c.to_rgba8();
         u32::from_be_bytes([0, r, g, b])
@@ -110,7 +179,7 @@ mod tests {
 
     #[test]
     fn dark_tones_match_the_reference_measurements() {
-        let p = Theme::dark().palette();
+        let p = Theme::reference_dark().palette();
         assert_eq!(hex(p.field), 0x4B4B4B);
         assert_eq!(hex(p.field_border), 0x535353);
         assert_eq!(hex(p.text_strong), 0xFFFFFF);
@@ -119,10 +188,10 @@ mod tests {
 
     #[test]
     fn text_stays_readable_in_both_presets() {
-        for theme in [Theme::dark(), Theme::light()] {
+        for theme in presets() {
             let p = theme.palette();
             let a = p.anchors;
-            for surface in [a.background, a.surface, p.surface_alt, p.field] {
+            for surface in [a.background, a.surface, p.surface_alt, p.field, p.raised] {
                 assert!(
                     a.text.contrast(surface) >= 4.5,
                     "{:?} text on {surface:?}",
@@ -156,12 +225,13 @@ mod tests {
 
     #[test]
     fn interaction_tones_are_ordered() {
-        for theme in [Theme::dark(), Theme::light()] {
+        for theme in presets() {
             let p = theme.palette();
             let s = p.anchors.surface;
             let dist = |c: Color| s.contrast(c);
             assert!(dist(p.hover) < dist(p.pressed), "{:?}", theme.kind);
             assert!(p.field_hover != p.field);
+            assert!(p.raised_hover != p.raised);
         }
     }
 

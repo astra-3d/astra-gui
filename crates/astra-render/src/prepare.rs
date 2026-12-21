@@ -19,6 +19,8 @@ pub(crate) const KIND_RECT: f32 = 0.0;
 pub(crate) const KIND_SHADOW: f32 = 1.0;
 /// Instance kind: a glyph, its coverage read from the atlas.
 pub(crate) const KIND_GLYPH: f32 = 2.0;
+/// Instance kind: a line with round ends.
+pub(crate) const KIND_LINE: f32 = 3.0;
 
 /// How far beyond the Gaussian's standard deviation a shadow is drawn. Past three standard
 /// deviations the shadow is below 0.2% of its peak opacity, invisible in 8-bit output.
@@ -33,7 +35,7 @@ pub(crate) struct Instance {
     /// blur, already intersected with the clip.
     pub bounds: [f32; 4],
     /// The shape, `[x0, y0, x1, y1]`. For a glyph, `[dx, dy, 0, 0]`: the offset from a
-    /// target pixel to its atlas texel.
+    /// target pixel to its atlas texel. For a line, its two ends.
     pub shape: [f32; 4],
     /// Corner radii `[top_left, top_right, bottom_right, bottom_left]`.
     pub radii: [f32; 4],
@@ -41,7 +43,8 @@ pub(crate) struct Instance {
     pub fill: [f32; 4],
     /// Border colour, premultiplied.
     pub border_color: [f32; 4],
-    /// `[border width, shadow sigma, kind, unused]`.
+    /// `[border width, shadow sigma, kind, unused]`. For a line, the first is half its
+    /// thickness.
     pub params: [f32; 4],
     /// The clip rectangle, `[x0, y0, x1, y1]`.
     pub clip: [f32; 4],
@@ -154,6 +157,33 @@ pub(crate) fn prepare(
                         stats.glyphs += 1;
                     }
                 }
+            }
+            Command::Line {
+                from,
+                to,
+                width,
+                color,
+            } => {
+                let half = (width * scale).max(1.0) / 2.0;
+                let (x0, y0) = (from.x * scale, from.y * scale);
+                let (x1, y1) = (to.x * scale, to.y * scale);
+                let bounds = Rect::new(x0.min(x1), y0.min(y1), x0.max(x1), y0.max(y1))
+                    .inflate(half + 1.0, half + 1.0)
+                    .intersect(clip.rect);
+                if width <= 0.0 || color.a <= 0.0 || bounds.is_empty() {
+                    stats.culled += 1;
+                    continue;
+                }
+                out.instances.push(Instance {
+                    bounds: rect_array(bounds),
+                    shape: [x0, y0, x1, y1],
+                    radii: [0.0; 4],
+                    fill: color.premultiplied(),
+                    border_color: [0.0; 4],
+                    params: [half, 0.0, KIND_LINE, 0.0],
+                    clip: rect_array(clip.rect),
+                    clip_radii: clip.radii.to_array(),
+                });
             }
             Command::PushClip { rect, radii } => {
                 let rect = snap(rect.scale(scale));
@@ -373,6 +403,23 @@ mod tests {
         let (inst, _) = run(&list, 1.0);
         assert_eq!(inst[0].clip, [25.0, 25.0, 50.0, 50.0]);
         assert_eq!(inst[0].clip_radii, [0.0; 4]);
+    }
+
+    #[test]
+    fn lines_keep_their_ends_and_a_visible_width() {
+        let mut list = DisplayList::new();
+        let (a, b) = (
+            astra_core::Point::new(10.0, 40.0),
+            astra_core::Point::new(30.0, 20.0),
+        );
+        list.line(a, b, 0.2, Color::WHITE);
+        list.line(a, b, 0.0, Color::WHITE);
+        let (inst, stats) = run(&list, 2.0);
+        assert_eq!((stats.instances, stats.culled), (1, 1));
+        // The ends keep their order, so the direction survives; the quad covers both.
+        assert_eq!(inst[0].shape, [20.0, 80.0, 60.0, 40.0]);
+        assert_eq!(inst[0].params[0], 0.5, "one physical pixel thick");
+        assert_eq!(inst[0].bounds, [18.5, 38.5, 61.5, 81.5]);
     }
 
     #[test]

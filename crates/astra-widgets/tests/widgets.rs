@@ -21,13 +21,14 @@ fn fonts() -> FontSystem {
     fonts
 }
 
-/// A 300 × 200 window holding `content` in a padded column.
+/// A 300 × 200 window holding `content` in a padded column, in the reference look, whose
+/// geometry is measured.
 fn ui(content: impl IntoIterator<Item = Element>) -> Ui {
     let root = Flex::column()
         .spacing(4.0)
         .padding(Insets::uniform(10.0))
         .with(content);
-    let mut ui = Ui::new(fonts(), root);
+    let mut ui = Ui::with_theme(fonts(), Theme::reference_dark(), root);
     ui.set_size(Size::new(300.0, 200.0));
     ui.frame(Duration::ZERO);
     ui
@@ -189,7 +190,7 @@ fn slider_fill_sits_inside_the_outline() {
         .iter()
         .filter_map(|c| match c {
             astra_render::Command::RoundedRect { rect, fill, .. }
-                if *fill == Theme::dark().anchors.accent =>
+                if *fill == Theme::reference_dark().anchors.accent =>
             {
                 Some(*rect)
             }
@@ -243,7 +244,8 @@ fn check_box_toggles_by_click_and_space() {
 fn sections_place_rows_like_the_reference() {
     let rows = (0..3).map(|i| Slider::new(format!("Row {i}"), signal(0.5), 0.0..=1.0).into());
     let section = Section::new("Erosion").with(rows);
-    let mut ui = Ui::new(fonts(), Flex::column().with([section]));
+    let theme = Theme::reference_dark();
+    let mut ui = Ui::with_theme(fonts(), theme, Flex::column().with([section]));
     ui.set_size(Size::new(337.0, 400.0));
     ui.frame(Duration::ZERO);
     let section = child(&ui, 0);
@@ -290,7 +292,7 @@ fn a_theme_change_repaints_every_widget_and_keeps_the_layout() {
         Button::new("Apply", || {}).into(),
     ]);
     let before: Vec<_> = (0..3).map(|i| ui.rect(child(&ui, i))).collect();
-    ui.set_theme(Theme::light());
+    ui.set_theme(Theme::reference_light());
     let stats = ui.frame(Duration::ZERO).1;
     assert_eq!(stats.painted, 3);
     let after: Vec<_> = (0..3).map(|i| ui.rect(child(&ui, i))).collect();
@@ -299,7 +301,7 @@ fn a_theme_change_repaints_every_widget_and_keeps_the_layout() {
         astra_render::Command::Text { color, .. } => Some(*color),
         _ => None,
     });
-    assert_eq!(text, Some(Theme::light().anchors.text));
+    assert_eq!(text, Some(Theme::reference_light().anchors.text));
 }
 
 #[test]
@@ -341,7 +343,7 @@ fn hover_eases_in_over_the_theme_duration_then_stops() {
     }
     // 100 ms at 16 ms a frame: about seven frames, then idle.
     assert!((6..=9).contains(&frames), "{frames} frames");
-    let styles = astra_style::Styles::default();
+    let styles = astra_style::Styles::new(Theme::reference_dark());
     assert_eq!(*backgrounds.last().unwrap(), styles.palette.field_hover);
     assert_ne!(
         backgrounds[0], styles.palette.field_hover,
@@ -352,7 +354,7 @@ fn hover_eases_in_over_the_theme_duration_then_stops() {
 
 #[test]
 fn without_motion_state_changes_are_immediate() {
-    let mut theme = Theme::dark();
+    let mut theme = Theme::reference_dark();
     theme.motion = astra_style::Motion::NONE;
     let root = Flex::column().with([Button::new("Apply", || {}).into()]);
     let mut ui = Ui::with_theme(fonts(), theme, root);
@@ -453,7 +455,7 @@ fn combo_list_flips_above_near_the_bottom_edge() {
             ..Insets::ZERO
         })
         .with([astra_widgets::ComboBox::new(["a", "b", "c", "d"], selected).into()]);
-    let mut ui = Ui::new(fonts(), root);
+    let mut ui = Ui::with_theme(fonts(), Theme::reference_dark(), root);
     ui.set_size(Size::new(300.0, 200.0));
     ui.frame(Duration::ZERO);
     let combo = child(&ui, 0);
@@ -833,15 +835,70 @@ fn slider_text_over_the_fill_stays_readable_in_both_presets() {
     };
     // Dark: the text already reaches 3:1 on the accent, so it is drawn once per string,
     // in its own colour, as in the reference.
-    let dark = Theme::dark();
+    let dark = Theme::reference_dark();
     assert_eq!(colors(dark.clone()), vec![dark.anchors.text; 2]);
     // Light: dark text on the accent would be 2.9:1, so the part over the fill is drawn
     // in the on-accent colour and the rest in the text colour.
-    let light = Theme::light();
+    let light = Theme::reference_light();
     let palette = light.palette();
     let drawn = colors(light.clone());
     assert_eq!(drawn.len(), 4);
     assert_eq!(&drawn[..2], &[palette.on_accent; 2]);
     assert_eq!(&drawn[2..], &[light.anchors.text; 2]);
     assert!(palette.on_accent.contrast(light.anchors.accent) >= 4.5);
+}
+
+// ---- Astra's own look ----------------------------------------------------------------
+
+/// The accent-coloured shapes of a slider row at `value`, in the default look.
+fn slider_marker(value: f64) -> Vec<Rect> {
+    let root = Flex::column().with([Slider::new("Water level", signal(value), 0.0..=1.0).into()]);
+    let theme = Theme::dark();
+    let accent = theme.anchors.accent;
+    let mut ui = Ui::with_theme(fonts(), theme, root);
+    ui.set_size(Size::new(300.0, 100.0));
+    let (list, _) = ui.frame(Duration::ZERO);
+    list.commands()
+        .iter()
+        .filter_map(|c| match c {
+            astra_render::Command::RoundedRect { rect, fill, .. } if *fill == accent => Some(*rect),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn slider_marker_follows_the_value_and_parts_around_text() {
+    let middle = slider_marker(0.6);
+    assert_eq!(middle.len(), 1);
+    assert!((middle[0].max.x - 180.0).abs() <= 1.5, "{middle:?}");
+    // Over the label only its ends show, above and below the text.
+    let parted = slider_marker(0.15);
+    assert_eq!(parted.len(), 2);
+    assert!(parted[1].min.y - parted[0].max.y > 16.0, "{parted:?}");
+    // At both ends of the range it stays inside the box.
+    for value in [0.0, 1.0] {
+        for r in slider_marker(value) {
+            assert!(r.min.x >= 3.0 && r.max.x <= 297.0, "{r:?}");
+        }
+    }
+}
+
+#[test]
+fn section_titles_sit_inside_the_card_in_astras_look() {
+    let section = Section::new("Terrain").with([Button::new("Go", || {}).into()]);
+    let mut ui = Ui::with_theme(fonts(), Theme::dark(), Flex::column().with([section]));
+    ui.set_size(Size::new(300.0, 200.0));
+    let surface = Theme::dark().anchors.surface;
+    let (list, _) = ui.frame(Duration::ZERO);
+    let card = list.commands().iter().find_map(|c| match c {
+        astra_render::Command::RoundedRect { rect, fill, .. } if *fill == surface => Some(*rect),
+        _ => None,
+    });
+    let section = child(&ui, 0);
+    assert_eq!(card, ui.rect(section), "the card covers title and rows");
+    let button = ui.rect(ui.children(section)[0]).expect("laid out");
+    let metrics = Theme::dark().metrics;
+    assert_eq!(button.min.y, metrics.section_title_height);
+    assert_eq!(button.min.x, metrics.card_padding.left);
 }

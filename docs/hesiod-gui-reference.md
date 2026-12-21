@@ -202,7 +202,7 @@ Astra does not take icons from Hesiod. See the `astra-clean-room` skill.
 The replica in `apps/showcase` must look the same as Hesiod. "The same" is measured, not judged by eye, with `tools/parity`:
 
 ```sh
-cargo run -p showcase -- --screenshot astra.png --size 1918x1031 --scale 1
+cargo run -p showcase -- --replica --screenshot astra.png --size 1918x1031 --scale 1
 cargo run -p parity -- hesiod.png astra.png --diff diff.png [--exclude X,Y,W,H]...
 ```
 

@@ -17,6 +17,7 @@ struct Globals {
 
 const KIND_SHADOW: f32 = 1.0;
 const KIND_GLYPH: f32 = 2.0;
+const KIND_LINE: f32 = 3.0;
 
 // Must match `Instance` in prepare.rs.
 struct InstanceIn {
@@ -79,6 +80,13 @@ fn rounded_rect_distance(p: vec2<f32>, rect: vec4<f32>, radii: vec4<f32>) -> f32
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - r;
 }
 
+// Distance from `p` to the segment from `a` to `b`.
+fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
+    let ab = b - a;
+    let t = clamp(dot(p - a, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+    return length(p - a - ab * t);
+}
+
 // Error function, Abramowitz and Stegun formula 7.1.26 (absolute error below 1.5e-7).
 fn erf(x: f32) -> f32 {
     let a = abs(x);
@@ -99,7 +107,10 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let kind = in.params.z;
 
     var color: vec4<f32>;
-    if kind > KIND_GLYPH - 0.5 {
+    if kind > KIND_LINE - 0.5 {
+        let d = segment_distance(in.pixel, in.shape.xy, in.shape.zw) - in.params.x;
+        color = in.fill * coverage(d);
+    } else if kind > KIND_GLYPH - 0.5 {
         // Glyph: quads sit on whole pixels, so each pixel maps to exactly one texel and no
         // filtering is needed. `shape.xy` is the offset from pixel to texel.
         let texel = vec2<i32>(floor(in.pixel + in.shape.xy));

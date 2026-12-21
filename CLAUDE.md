@@ -10,7 +10,7 @@ Read `PROJECT.md` first: it has the goals, principles, roadmap, decision log and
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
-cargo run -p showcase                         # add --screenshot out.png for offscreen
+cargo run -p showcase                         # the studio; --gallery, --replica, --light, --screenshot out.png
 cargo run -p parity -- reference.png out.png  # visual parity against a capture
 ```
 

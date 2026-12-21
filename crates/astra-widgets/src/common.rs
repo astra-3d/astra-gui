@@ -3,9 +3,9 @@
 
 use std::sync::Arc;
 
-use astra_core::{Point, Rect, TextStyle};
+use astra_core::{Color, Point, Rect, TextStyle, Vec2};
 use astra_reactive::Signal;
-use astra_render::{Border, DisplayList};
+use astra_render::{Border, BoxShadow, DisplayList};
 use astra_style::{FrameStyle, Interaction, Styles};
 use astra_text::{FontSystem, LayoutOptions, TextLayout};
 use astra_ui::{PaintCx, Tween};
@@ -119,8 +119,33 @@ pub(crate) fn interaction(cx: &PaintCx<'_>, disabled: bool, selected: bool) -> I
 
 /// Paints a control frame and its focus ring.
 pub(crate) fn paint_frame(list: &mut DisplayList, rect: Rect, frame: &FrameStyle) {
+    if frame.shadow.a > 0.0 {
+        list.box_shadow(
+            rect,
+            frame.radius,
+            BoxShadow {
+                offset: Vec2::new(0.0, 1.0),
+                blur: 3.0,
+                spread: 0.0,
+                color: frame.shadow,
+            },
+        );
+    }
     let border = (frame.border_width > 0.0).then(|| Border::new(frame.border_width, frame.border));
     list.rounded_rect(rect, frame.radius, frame.background, border);
+    if frame.highlight.a > 0.0 {
+        let b = frame.border_width;
+        // Along the straight part of the top edge only.
+        list.fill_rect(
+            Rect::new(
+                rect.min.x + frame.radius,
+                rect.min.y + b,
+                rect.max.x - frame.radius,
+                rect.min.y + b + 1.0,
+            ),
+            frame.highlight,
+        );
+    }
     if frame.focus_ring.a > 0.0 {
         let w = frame.focus_ring_width;
         list.stroke_rounded_rect(
@@ -128,6 +153,28 @@ pub(crate) fn paint_frame(list: &mut DisplayList, rect: Rect, frame: &FrameStyle
             frame.radius + w,
             Border::new(w, frame.focus_ring),
         );
+    }
+}
+
+/// A check mark in `area`, a square, `amount` of it drawn: 0 for none, 1 for all.
+pub(crate) fn paint_check_mark(list: &mut DisplayList, area: Rect, color: Color, amount: f32) {
+    let at = |x: f32, y: f32| {
+        Point::new(
+            area.min.x + area.width() * x,
+            area.min.y + area.height() * y,
+        )
+    };
+    let (start, corner, end) = (at(0.26, 0.52), at(0.43, 0.69), at(0.75, 0.33));
+    let toward =
+        |a: Point, b: Point, t: f32| Point::new(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
+    let width = area.width() * 0.105;
+    // The short stroke is about a third of the mark's length.
+    let (first, second) = ((amount * 3.0).min(1.0), (amount * 3.0 - 1.0).max(0.0) / 2.0);
+    if first > 0.0 {
+        list.line(start, toward(start, corner, first), width, color);
+    }
+    if second > 0.0 {
+        list.line(corner, toward(corner, end, second.min(1.0)), width, color);
     }
 }
 

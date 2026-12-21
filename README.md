@@ -4,6 +4,8 @@ An application GUI framework for Rust, in the class of Qt: performance-first, fu
 
 The goal it is measured against: rebuild the interface of the Qt application [Hesiod](https://github.com/ottolink-dev/Hesiod) with Astra's public API, and match it pixel for pixel.
 
+![The studio: a contour map, the graph that makes it, and an inspector of Astra widgets](docs/images/studio-dark.png)
+
 **Status: M4 under way.** A GPU-rendered window with shapes, shadows, clips and text, and the UI core under it: reactive signals, a Qt-style layout solver, a retained widget tree that relayouts and repaints only what changed, and input routing with hover, pointer capture, focus and overlay layers. A typed theme with dark and light presets and the first standard widgets (label, button, check box, slider row, sections) are in; the showcase's property panel is built from them. See [PROJECT.md](PROJECT.md) for the goals and the roadmap.
 
 ## Layout
@@ -12,7 +14,7 @@ The goal it is measured against: rebuild the interface of the Qt application [He
 |---|---|
 | `crates/astra` | The facade crate applications depend on |
 | `crates/astra-*` | One crate per layer; see [docs/architecture.md](docs/architecture.md) |
-| `apps/showcase` | The Hesiod replica, and later the widget gallery |
+| `apps/showcase` | The studio (a small terrain tool), the widget gallery and the Hesiod replica |
 | `tools/parity` | Pixel comparison of a render against a reference capture |
 | `assets/` | Bundled third-party files (the Noto Sans font), with provenance and licences |
 | `docs/` | Architecture and the [Hesiod GUI reference](docs/hesiod-gui-reference.md) that defines the parity target |
@@ -23,7 +25,9 @@ The goal it is measured against: rebuild the interface of the Qt application [He
 Requires a stable Rust toolchain; `rust-toolchain.toml` selects it.
 
 ```sh
-cargo run -p showcase                                   # open the replica in a window
+cargo run --release -p showcase                                   # open the studio; add --light for the light theme
+cargo run -p showcase -- --gallery                      # every widget in its states
+cargo run -p showcase -- --replica                      # the Hesiod replica
 cargo run -p showcase -- --screenshot out.png           # render it offscreen to a PNG
 cargo run -p showcase -- --idle 10                      # count frames drawn while idle
 cargo run -p parity -- reference.png out.png --diff d.png

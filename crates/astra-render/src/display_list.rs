@@ -73,6 +73,17 @@ pub enum Command {
     },
     /// Ends the most recent [`Command::PushClip`].
     PopClip,
+    /// A straight line with round ends.
+    Line {
+        /// Centre of one end.
+        from: Point,
+        /// Centre of the other end.
+        to: Point,
+        /// Thickness in logical pixels; at least one physical pixel is drawn.
+        width: f32,
+        /// Line colour.
+        color: Color,
+    },
     /// A laid-out paragraph in one colour.
     Text {
         /// Where the layout's top-left corner goes.
@@ -123,6 +134,20 @@ impl PartialEq for Command {
                 },
             ) => rect == r2 && radii == ra2,
             (PopClip, PopClip) => true,
+            (
+                Line {
+                    from,
+                    to,
+                    width,
+                    color,
+                },
+                Line {
+                    from: f2,
+                    to: t2,
+                    width: w2,
+                    color: c2,
+                },
+            ) => from == f2 && to == t2 && width == w2 && color == c2,
             (
                 Text {
                     origin,
@@ -240,6 +265,53 @@ impl DisplayList {
             radii: radii.into(),
             shadow,
         });
+    }
+
+    /// Draws a straight line with round ends.
+    pub fn line(&mut self, from: Point, to: Point, width: f32, color: Color) {
+        self.push(Command::Line {
+            from,
+            to,
+            width,
+            color,
+        });
+    }
+
+    /// Draws connected lines through `points`, with round joins. The segments overlap at
+    /// the joins, so use an opaque colour.
+    pub fn polyline(&mut self, points: &[Point], width: f32, color: Color) {
+        for pair in points.windows(2) {
+            self.line(pair[0], pair[1], width, color);
+        }
+    }
+
+    /// Draws a cubic Bézier curve from `from` to `to` with control points `c1` and `c2`,
+    /// as short straight lines. Use an opaque colour, as for [`DisplayList::polyline`].
+    pub fn cubic(
+        &mut self,
+        from: Point,
+        c1: Point,
+        c2: Point,
+        to: Point,
+        width: f32,
+        color: Color,
+    ) {
+        let distance = |a: Point, b: Point| (b.x - a.x).hypot(b.y - a.y);
+        let length = distance(from, c1) + distance(c1, c2) + distance(c2, to);
+        // About five pixels per segment reads as a smooth curve.
+        let segments = (length / 5.0).ceil().clamp(1.0, 128.0) as usize;
+        let mut previous = from;
+        for i in 1..=segments {
+            let t = i as f32 / segments as f32;
+            let u = 1.0 - t;
+            let (a, b, c, d) = (u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t);
+            let next = Point::new(
+                a * from.x + b * c1.x + c * c2.x + d * to.x,
+                a * from.y + b * c1.y + c * c2.y + d * to.y,
+            );
+            self.line(previous, next, width, color);
+            previous = next;
+        }
     }
 
     /// Clips later commands to `rect` until [`DisplayList::pop_clip`].

@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use astra_core::{Color, Easing, FontFamily, Insets, TextStyle};
+use astra_core::{Color, Easing, FontFamily, FontWeight, Insets, TextStyle};
 
 use crate::palette::Palette;
 
@@ -15,6 +15,19 @@ pub enum ThemeKind {
     Dark,
     /// Dark text on light surfaces.
     Light,
+}
+
+/// The design a theme's controls are drawn in. Colours and sizes are the theme's own;
+/// this decides the parts that are not a colour or a size.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Look {
+    /// Astra's own: filled cards, raised buttons, recessed fields, and sliders whose
+    /// value is a quiet fill ending in a bright line.
+    #[default]
+    Astra,
+    /// The reference application's: outlined cards, flat boxes, solid value fills and a
+    /// bevelled drop-down button. Used to compare Astra with it pixel by pixel.
+    Reference,
 }
 
 /// The colours a theme author chooses. Every other tone is derived from these.
@@ -79,8 +92,35 @@ pub struct Metrics {
 }
 
 impl Default for Metrics {
-    /// The metrics of the reference application's dark and light presets.
+    /// The metrics of Astra's own dark and light presets.
     fn default() -> Self {
+        Self {
+            border_width: 1.0,
+            control_radius: 7.0,
+            fill_radius: 2.0,
+            card_radius: 12.0,
+            control_height: 32.0,
+            button_height: 32.0,
+            combo_height: 32.0,
+            control_padding: 12.0,
+            row_spacing: 6.0,
+            card_padding: Insets::uniform(14.0),
+            section_title_height: 40.0,
+            spacing: 10.0,
+            focus_ring_width: 3.0,
+            menu_height: 40.0,
+            status_bar_height: 28.0,
+            check_size: 18.0,
+            toggle_width: 34.0,
+            toggle_height: 20.0,
+        }
+    }
+}
+
+impl Metrics {
+    /// The metrics of the reference application, measured from its captures.
+    #[must_use]
+    pub fn reference() -> Self {
         Self {
             border_width: 1.0,
             control_radius: 2.0,
@@ -128,9 +168,21 @@ pub struct Typography {
 }
 
 impl Typography {
-    /// The reference sizes (12, 10.67 and 10 px) in `family`.
+    /// Astra's sizes in `family`: 13 px text, with titles in a heavier weight.
     #[must_use]
     pub fn new(family: FontFamily) -> Self {
+        let style = |size| TextStyle::new(family.clone(), size);
+        Self {
+            body: style(13.0),
+            small: style(12.0),
+            caption: style(11.0),
+            title: style(13.0).with_weight(FontWeight::SEMI_BOLD),
+        }
+    }
+
+    /// The reference application's sizes (12, 10.67 and 10 px) in `family`.
+    #[must_use]
+    pub fn reference(family: FontFamily) -> Self {
         let style = |size| TextStyle::new(family.clone(), size);
         Self {
             body: style(12.0),
@@ -143,7 +195,7 @@ impl Typography {
 
 impl Default for Typography {
     fn default() -> Self {
-        Self::new(FontFamily::SansSerif)
+        Self::new(FontFamily::SystemUi)
     }
 }
 
@@ -202,6 +254,8 @@ impl Motion {
 pub struct Theme {
     /// Dark or light.
     pub kind: ThemeKind,
+    /// The design controls are drawn in.
+    pub look: Look,
     /// The chosen colours.
     pub anchors: Anchors,
     /// Sizes and distances.
@@ -213,11 +267,55 @@ pub struct Theme {
 }
 
 impl Theme {
-    /// The dark preset, matching the reference application's dark theme.
+    /// The dark preset: cool slate surfaces with an amber accent, the colour of contour
+    /// lines on a map.
     #[must_use]
     pub fn dark() -> Self {
         Self {
             kind: ThemeKind::Dark,
+            look: Look::Astra,
+            anchors: Anchors {
+                background: Color::from_hex(0x1A1F25),
+                surface: Color::from_hex(0x252C34),
+                text: Color::from_hex(0xE8ECF0),
+                text_muted: Color::from_hex(0x9CA8B5),
+                accent: Color::from_hex(0xEBB04B),
+                border: Color::from_hex(0x3A444F),
+                canvas: Color::from_hex(0x161A20),
+            },
+            metrics: Metrics::default(),
+            typography: Typography::default(),
+            motion: Motion::default(),
+        }
+    }
+
+    /// The light preset: pale slate surfaces with a deeper amber.
+    #[must_use]
+    pub fn light() -> Self {
+        Self {
+            kind: ThemeKind::Light,
+            look: Look::Astra,
+            anchors: Anchors {
+                background: Color::from_hex(0xE4E8EC),
+                surface: Color::from_hex(0xF7F9FA),
+                text: Color::from_hex(0x1D242B),
+                text_muted: Color::from_hex(0x55616D),
+                accent: Color::from_hex(0xA8670B),
+                border: Color::from_hex(0xC9D1D9),
+                canvas: Color::from_hex(0xEDF0F3),
+            },
+            metrics: Metrics::default(),
+            typography: Typography::default(),
+            motion: Motion::default(),
+        }
+    }
+
+    /// The reference application's dark theme, as measured.
+    #[must_use]
+    pub fn reference_dark() -> Self {
+        Self {
+            kind: ThemeKind::Dark,
+            look: Look::Reference,
             anchors: Anchors {
                 background: Color::from_hex(0x191919),
                 surface: Color::from_hex(0x2B2B2B),
@@ -227,17 +325,18 @@ impl Theme {
                 border: Color::from_hex(0x5B5B5B),
                 canvas: Color::from_hex(0x2B2B2B),
             },
-            metrics: Metrics::default(),
-            typography: Typography::default(),
+            metrics: Metrics::reference(),
+            typography: Typography::reference(FontFamily::SansSerif),
             motion: Motion::default(),
         }
     }
 
-    /// The light preset, matching the reference application's light theme.
+    /// The reference application's light theme.
     #[must_use]
-    pub fn light() -> Self {
+    pub fn reference_light() -> Self {
         Self {
             kind: ThemeKind::Light,
+            look: Look::Reference,
             anchors: Anchors {
                 background: Color::from_hex(0xE1E2E4),
                 surface: Color::from_hex(0xEDEDED),
@@ -247,8 +346,8 @@ impl Theme {
                 border: Color::from_hex(0xC3C7CE),
                 canvas: Color::from_hex(0xE1E2E4),
             },
-            metrics: Metrics::default(),
-            typography: Typography::default(),
+            metrics: Metrics::reference(),
+            typography: Typography::reference(FontFamily::SansSerif),
             motion: Motion::default(),
         }
     }
@@ -270,7 +369,7 @@ impl Theme {
     /// Every tone, derived from the anchors.
     #[must_use]
     pub fn palette(&self) -> Palette {
-        Palette::derive(self.kind, &self.anchors)
+        Palette::derive(self.look, self.kind, &self.anchors)
     }
 }
 

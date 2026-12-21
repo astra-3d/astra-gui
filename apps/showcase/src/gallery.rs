@@ -11,7 +11,7 @@ use astra::widgets::{
     TextField, Toggle, Tooltip,
 };
 
-const MIX: [&str; 4] = ["replace", "add", "max", "min"];
+const MIX: [&str; 4] = ["Replace", "Add", "Max", "Min"];
 
 /// The gallery: three columns of sections on the window background.
 pub fn root() -> Element {
@@ -43,6 +43,7 @@ fn buttons() -> Element {
     Section::new("Buttons").with([
         Tooltip::new("Buttons click on release inside; Escape cancels")
             .with(Button::new("Generate", || {})),
+        Button::new("Apply", || {}).primary().into(),
         Button::new("Disabled", || {}).disabled(true).into(),
     ])
 }

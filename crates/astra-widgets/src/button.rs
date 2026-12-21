@@ -2,7 +2,7 @@
 
 use astra_core::{CursorIcon, NamedKey, PointerButton};
 use astra_layout::{Extent, SizeHint};
-use astra_style::ButtonStyle;
+use astra_style::{ButtonStyle, Interaction, Styles};
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{
@@ -18,6 +18,7 @@ pub struct Button {
     text: Prop<String>,
     disabled: Prop<bool>,
     on_click: Box<dyn FnMut()>,
+    primary: bool,
     cancelled: bool,
     cache: TextCache,
     tweens: StateTweens,
@@ -30,9 +31,25 @@ impl Button {
             text: text.into(),
             disabled: Prop::Fixed(false),
             on_click: Box::new(on_click),
+            primary: false,
             cancelled: false,
             cache: TextCache::default(),
             tweens: StateTweens::default(),
+        }
+    }
+
+    /// Fills the button with the accent colour, for a view's main action. Use one per view.
+    #[must_use]
+    pub fn primary(mut self) -> Self {
+        self.primary = true;
+        self
+    }
+
+    fn style(&self, styles: &Styles, state: Interaction) -> ButtonStyle {
+        if self.primary {
+            ButtonStyle::primary(styles, state)
+        } else {
+            ButtonStyle::resolve(styles, state)
         }
     }
 
@@ -54,7 +71,7 @@ impl std::fmt::Debug for Button {
 
 impl Widget for Button {
     fn measure(&mut self, cx: &mut MeasureCx<'_>) -> SizeHint {
-        let style = ButtonStyle::resolve(&cx.styles(), Default::default());
+        let style = self.style(&cx.styles(), Default::default());
         let text = self.text.get();
         let size = self.cache.get(cx.fonts(), &text, &style.text).size();
         let width = (size.width + 2.0 * style.padding).ceil();
@@ -68,14 +85,14 @@ impl Widget for Button {
 
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let state = interaction(cx, self.disabled.get(), false);
-        let state = astra_style::Interaction {
+        let state = Interaction {
             pressed: state.pressed && !self.cancelled,
             ..state
         };
         let styles = cx.styles();
-        let style = ButtonStyle::resolve(&styles, state);
+        let style = self.style(&styles, state);
         let amounts = self.tweens.update(cx, &styles, state);
-        let frame = blended_frame(|s| ButtonStyle::resolve(&styles, s).frame, state, amounts);
+        let frame = blended_frame(|s| self.style(&styles, s).frame, state, amounts);
         let text = self.text.get();
         let layout = self.cache.get(cx.fonts(), &text, &style.text);
         let rect = cx.rect();

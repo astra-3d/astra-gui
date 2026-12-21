@@ -120,7 +120,7 @@ The backend is `wgpu`, which targets Metal, Direct3D 12 and Vulkan, with OpenGL 
 - Preparation (scaling, snapping to the physical pixel grid, clip resolution, culling) is pure CPU code in `prepare.rs`, unit-tested without a GPU, and allocation-free once its buffers have grown.
 - Shadows apply the Gaussian's cumulative distribution to the shape's signed distance. That is exact for straight edges and slightly soft at corners and for shapes much smaller than the blur.
 - Colours are blended in sRGB-encoded space into a non-sRGB target view, like Qt and browsers.
-- Not yet: retained per-widget fragments and partial uploads (the whole instance buffer is uploaded each frame), damage-limited presentation, strokes, paths, images, gradients, colour glyphs, opacity layers and device-loss recovery.
+- Not yet: retained per-widget fragments and partial uploads (the whole instance buffer is uploaded each frame), damage-limited presentation, filled paths, joined strokes with one opacity, images, gradients, colour glyphs, opacity layers and device-loss recovery.
 
 ## Text
 

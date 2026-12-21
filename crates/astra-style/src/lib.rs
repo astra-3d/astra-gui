@@ -15,7 +15,7 @@
 //! let styles = Styles::new(Theme::light());
 //! let hovered = Interaction { hovered: true, ..Default::default() };
 //! let button = ButtonStyle::resolve(&styles, hovered);
-//! assert_eq!(button.frame.background, styles.palette.field_hover);
+//! assert_eq!(button.frame.background, styles.palette.raised_hover);
 //! ```
 //!
 //! # Does not own
@@ -30,9 +30,9 @@ mod widgets;
 
 pub use palette::{Palette, name_color};
 pub use scale::{Sanitized, UiScale};
-pub use theme::{Anchors, Metrics, Motion, Theme, ThemeKind, Typography};
+pub use theme::{Anchors, Look, Metrics, Motion, Theme, ThemeKind, Typography};
 pub use widgets::{
-    ButtonStyle, CardStyle, CheckStyle, ComboStyle, FrameStyle, Interaction, LabelStyle,
-    PanelStyle, PopupStyle, ScrollBarStyle, SliderStyle, Styles, TextFieldStyle, TextRole,
-    ToggleStyle, TooltipStyle,
+    ButtonStyle, CardStyle, CheckStyle, ComboStyle, DropIndicator, FrameStyle, Interaction,
+    LabelStyle, PanelStyle, PopupStyle, ScrollBarStyle, SliderStyle, Styles, TextFieldStyle,
+    TextRole, ToggleStyle, TooltipStyle,
 };

@@ -133,7 +133,8 @@ impl Widget for Panel {
     }
 }
 
-/// A titled section: the title above an outlined card, the children in a column inside.
+/// A titled section: a card with its title above or inside it, as the theme has it, and
+/// the children in a column.
 #[derive(Debug)]
 pub struct Section {
     title: Prop<String>,
@@ -164,6 +165,9 @@ impl Section {
     }
 
     fn card_rect(rect: Rect, style: &CardStyle) -> Rect {
+        if style.title_inside {
+            return rect;
+        }
         Rect::new(
             rect.min.x,
             rect.min.y + style.title_height,
@@ -213,7 +217,7 @@ impl Widget for Section {
         }
         let title = self.title.get();
         let layout = self.cache.get(cx.fonts(), &title, &style.title);
-        let baseline = card.min.y - style.title_baseline_gap;
+        let baseline = rect.min.y + style.title_height - style.title_baseline_gap;
         let origin = astra_core::Point::new(
             card.min.x + style.title_inset,
             (baseline - layout.first_baseline()).round(),

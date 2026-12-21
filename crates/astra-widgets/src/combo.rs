@@ -1,16 +1,17 @@
 //! Combo box: a box showing the chosen option, with a popup list of all options.
 
-use astra_core::{Color, CursorIcon, NamedKey, PointerButton, Rect, Size, Vec2};
+use astra_core::{Color, CursorIcon, NamedKey, Point, PointerButton, Rect, Size, Vec2};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_render::{Border, BoxShadow, DisplayList};
-use astra_style::{ComboStyle, PopupStyle};
+use astra_style::{ComboStyle, DropIndicator, PopupStyle};
 use astra_ui::{
     ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget, WidgetId,
 };
 
 use crate::common::{
-    Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin,
+    Prop, StateTweens, TextCache, blended_frame, interaction, paint_check_mark, paint_frame,
+    text_origin,
 };
 
 impl<const N: usize> From<[&str; N]> for Prop<Vec<String>> {
@@ -184,7 +185,7 @@ impl Widget for ComboBox {
             let text = label.get();
             let layout = self.label_cache.get(cx.fonts(), &text, &style.text);
             let origin = text_origin(rect, &layout, rect.min.x);
-            cx.list().text(origin, &layout, style.text_color);
+            cx.list().text(origin, &layout, style.label_color);
         }
         let options = self.options.get();
         let value = options
@@ -193,7 +194,10 @@ impl Widget for ComboBox {
             .unwrap_or_default();
         let layout = self.value_cache.get(cx.fonts(), &value, &style.text);
         let origin = text_origin(boxed, &layout, boxed.min.x + style.text_inset);
-        let button = paint_drop_button(cx.list(), boxed, &style);
+        let button = match style.indicator {
+            DropIndicator::Button => paint_drop_button(cx.list(), boxed, &style),
+            DropIndicator::Chevron => paint_chevron(cx.list(), boxed, &style),
+        };
         cx.list().push_clip(Rect::new(
             boxed.min.x,
             boxed.min.y,
@@ -295,6 +299,27 @@ fn paint_drop_button(list: &mut DisplayList, boxed: Rect, style: &ComboStyle) ->
     let inner = Rect::new(x0 + 1.0, y0 + 1.0, x1 - 2.0, y1 - 2.0);
     paint_arrow(list, inner, style.arrow, style.arrow_size);
     button
+}
+
+/// A chevron pointing down, centred in a square area at the box's right end. Returns the
+/// area.
+fn paint_chevron(list: &mut DisplayList, boxed: Rect, style: &ComboStyle) -> Rect {
+    let area = Rect::new(
+        boxed.max.x - style.button_width,
+        boxed.min.y,
+        boxed.max.x,
+        boxed.max.y,
+    );
+    let (width, height) = style.arrow_size;
+    let c = area.center();
+    let (top, bottom) = (c.y - height / 2.0, c.y + height / 2.0);
+    let points = [
+        Point::new(c.x - width / 2.0, top),
+        Point::new(c.x, bottom),
+        Point::new(c.x + width / 2.0, top),
+    ];
+    list.polyline(&points, 1.5, style.arrow);
+    area
 }
 
 /// A downward triangle of `width` by `height` centred in `area`, filled with exact
@@ -454,13 +479,23 @@ impl Widget for PopupList {
             );
             let color = if i == self.highlight {
                 cx.list()
-                    .fill_rounded_rect(item, style.radius - 1.0, style.item_highlight);
+                    .fill_rounded_rect(item, style.item_radius, style.item_highlight);
                 style.highlight_text
             } else if i == selected {
                 style.selected_text
             } else {
                 style.text_color
             };
+            if i == selected && style.check.a > 0.0 {
+                let side = 18.0_f32.min(item.height());
+                let mark = Rect::from_xywh(
+                    item.max.x - side - inset,
+                    item.center().y - side / 2.0,
+                    side,
+                    side,
+                );
+                paint_check_mark(cx.list(), mark, style.check, 1.0);
+            }
             let layout = self.caches[i].get(cx.fonts(), option, &style.text);
             let origin = text_origin(item, &layout, item.min.x + style.item_inset - inset);
             cx.list().text(origin, &layout, color);

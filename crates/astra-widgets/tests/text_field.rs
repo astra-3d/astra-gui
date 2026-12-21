@@ -278,7 +278,9 @@ fn long_text_scrolls_to_keep_the_caret_in_view() {
     );
     key(&mut ui, NamedKey::Home);
     let caret = ui.text_input_area().expect("still focused");
-    assert!((caret.min.x - (r.min.x + 5.0)).abs() <= 1.0, "{caret:?}");
+    let styles = astra_style::Styles::default();
+    let inset = astra_style::TextFieldStyle::resolve(&styles, Default::default()).text_inset;
+    assert!((caret.min.x - (r.min.x + inset)).abs() <= 1.0, "{caret:?}");
 }
 
 #[test]

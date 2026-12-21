@@ -1,6 +1,6 @@
 //! Check box.
 
-use astra_core::{Color, CursorIcon, NamedKey, PointerButton, Rect};
+use astra_core::{CursorIcon, NamedKey, PointerButton, Rect};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
 use astra_style::CheckStyle;
@@ -9,7 +9,8 @@ use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 use astra_ui::Tween;
 
 use crate::common::{
-    Prop, StateTweens, TextCache, blended_frame, interaction, paint_frame, text_origin,
+    Prop, StateTweens, TextCache, blended_frame, interaction, paint_check_mark, paint_frame,
+    text_origin,
 };
 
 /// A box with a label that toggles `checked` when clicked, or with Space while focused.
@@ -83,7 +84,7 @@ impl Widget for CheckBox {
         let indicator = Rect::from_xywh(rect.min.x, top, style.size, style.size);
         paint_frame(cx.list(), indicator, &frame);
         if amount > 0.0 {
-            paint_check_mark(cx, indicator, style.mark.with_alpha(style.mark.a * amount));
+            paint_check_mark(cx.list(), indicator, style.mark, amount);
         }
         let label = self.label.get();
         let layout = self.cache.get(cx.fonts(), &label, &style.text);
@@ -145,18 +146,4 @@ impl Widget for CheckBox {
             .to_owned(),
         )
     }
-}
-
-/// Marks the checked state with a centred square. The renderer has no strokes or paths
-/// yet; a drawn check mark replaces this when it does.
-fn paint_check_mark(cx: &mut PaintCx<'_>, indicator: Rect, color: Color) {
-    let side = (indicator.width() * 0.4).round();
-    let c = indicator.center();
-    let dot = Rect::from_xywh(
-        (c.x - side / 2.0).round(),
-        (c.y - side / 2.0).round(),
-        side,
-        side,
-    );
-    cx.list().fill_rounded_rect(dot, 1.0, color);
 }

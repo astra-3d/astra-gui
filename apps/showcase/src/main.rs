@@ -1,9 +1,10 @@
 //! The Astra showcase.
 //!
-//! The Hesiod-parity demo described in `docs/hesiod-gui-reference.md`, and the widget
-//! gallery. The Hesiod main window's property panel is built from Astra widgets editing
-//! signals; the rest is still a painted mock-up until its widgets exist. The gallery
-//! shows every standard widget in its states.
+//! Three views. The studio, a small terrain tool in Astra's own look, whose inspector
+//! reshapes the map as it is used. The gallery, every standard widget in its states. And
+//! the replica, the Hesiod-parity demo described in `docs/hesiod-gui-reference.md`: its
+//! property panel is built from Astra widgets in the reference look, and the rest is
+//! still a painted mock-up until its widgets exist.
 //!
 //! ```text
 //! showcase                                   open a window
@@ -16,6 +17,7 @@
 //!                                            for example to capture an open popup
 //!
 //! --gallery                                  show the widget gallery instead
+//! --replica                                  show the Hesiod replica instead
 //! --light                                    use the light theme
 //! ```
 //!
@@ -23,6 +25,8 @@
 
 mod gallery;
 mod shell;
+mod studio;
+mod terrain;
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -34,36 +38,70 @@ use astra::text::FontSystem;
 use astra::ui::{InputEvent, Ui};
 use astra::{Color, FontFamily, Point, PointerButton, Size};
 
-const BACKGROUND: Color = Color::from_hex(0x2B2B2B);
-
 /// Hesiod's interface font, bundled so the replica looks the same on every machine.
 const FONTS: [&[u8]; 2] = [
     include_bytes!("../../../assets/fonts/NotoSans-Regular.ttf"),
     include_bytes!("../../../assets/fonts/NotoSans-Bold.ttf"),
 ];
 
-/// The reference was captured on Linux, where Qt hints text; hinted glyphs match its cap
-/// heights and stems exactly (measured with `tools/parity`).
-const TEXT_HINTING: bool = true;
-
-/// Hesiod's dark theme, or the light preset, in Hesiod's interface font.
-fn theme(light: bool) -> Theme {
-    let theme = if light { Theme::light() } else { Theme::dark() };
-    theme.with_font_family(FontFamily::named("Noto Sans"))
+/// What the window shows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum View {
+    Studio,
+    Gallery,
+    Replica,
 }
 
-/// The Hesiod replica, or the widget gallery.
-fn root(gallery: bool) -> astra::ui::Element {
-    if gallery {
-        gallery::root()
-    } else {
-        shell::Shell::new(&mut fonts()).into_root()
+impl View {
+    /// Astra's look in the system's interface font, or Hesiod's theme in its own font.
+    fn theme(self, light: bool) -> Theme {
+        match (self, light) {
+            (View::Replica, false) => {
+                Theme::reference_dark().with_font_family(FontFamily::named("Noto Sans"))
+            }
+            (View::Replica, true) => {
+                Theme::reference_light().with_font_family(FontFamily::named("Noto Sans"))
+            }
+            (_, false) => Theme::dark(),
+            (_, true) => Theme::light(),
+        }
+    }
+
+    fn fonts(self) -> FontSystem {
+        if self == View::Replica {
+            bundled_fonts()
+        } else {
+            FontSystem::new()
+        }
+    }
+
+    /// The reference was captured on Linux, where Qt hints text; hinted glyphs match its
+    /// cap heights and stems exactly (measured with `tools/parity`).
+    fn hinting(self) -> bool {
+        self == View::Replica
+    }
+
+    fn root(self, light: bool) -> astra::ui::Element {
+        match self {
+            View::Studio => studio::root(&mut self.fonts(), &self.theme(light)),
+            View::Gallery => gallery::root(),
+            View::Replica => shell::Shell::new(&mut bundled_fonts()).into_root(),
+        }
+    }
+
+    /// The clear colour behind the interface.
+    fn background(self, light: bool) -> Color {
+        let anchors = self.theme(light).anchors;
+        if self == View::Replica && !light {
+            anchors.surface
+        } else {
+            anchors.background
+        }
     }
 }
 
-/// A font system with only the bundled fonts, so renders do not depend on what is
-/// installed.
-fn fonts() -> FontSystem {
+/// Only the bundled fonts, so the replica does not depend on what is installed.
+fn bundled_fonts() -> FontSystem {
     let mut fonts = FontSystem::without_system_fonts();
     for data in FONTS {
         fonts.register_font(data.to_vec());
@@ -78,7 +116,7 @@ struct Args {
     frames: Option<u64>,
     idle: Option<f64>,
     clicks: Vec<Point>,
-    gallery: bool,
+    view: View,
     light: bool,
 }
 
@@ -90,7 +128,7 @@ fn parse_args() -> Result<Args, String> {
         frames: None,
         idle: None,
         clicks: Vec::new(),
-        gallery: false,
+        view: View::Studio,
         light: false,
     };
     let mut it = std::env::args().skip(1);
@@ -139,12 +177,13 @@ fn parse_args() -> Result<Args, String> {
                     .ok_or_else(|| format!("--click expects X,Y, got {v}"))?;
                 args.clicks.push(point);
             }
-            "--gallery" => args.gallery = true,
+            "--gallery" => args.view = View::Gallery,
+            "--replica" => args.view = View::Replica,
             "--light" => args.light = true,
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
                             [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]...] \
-                            [--gallery] [--light]"
+                            [--gallery | --replica] [--light]"
                     .into());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -175,7 +214,7 @@ fn main() -> ExitCode {
 }
 
 fn windowed(args: &Args) -> Result<(), String> {
-    let (frames, idle, gallery) = (args.frames, args.idle, args.gallery);
+    let (frames, idle, view, light) = (args.frames, args.idle, args.view, args.light);
     let ui_scale = match std::env::var("ASTRA_UI_SCALE") {
         Ok(v) => {
             let parsed = v.parse::<f32>().unwrap_or(f32::NAN);
@@ -200,35 +239,32 @@ fn windowed(args: &Args) -> Result<(), String> {
             resizable: true,
         },
         ui_scale,
-        background: background(args.light),
-        text_hinting: TEXT_HINTING,
+        background: view.background(light),
+        text_hinting: view.hinting(),
         exit_after_frames: frames,
         exit_after: idle.map(std::time::Duration::from_secs_f64),
-        theme: theme(args.light),
+        theme: view.theme(light),
     };
-    let report = astra::run_ui(options, fonts, move || root(gallery)).map_err(|e| e.to_string())?;
+    let report = astra::run_ui(options, move || view.fonts(), move || view.root(light))
+        .map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
     println!("frames presented: {}", report.frames);
     Ok(())
-}
-
-/// The clear colour behind the interface: the theme's background.
-fn background(light: bool) -> Color {
-    if light {
-        theme(true).anchors.background
-    } else {
-        BACKGROUND
-    }
 }
 
 fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
     let ((width, height), scale, clicks) = (args.size, args.scale, &args.clicks);
     let gpu = GpuContext::new_headless().map_err(|e| e.to_string())?;
     let mut renderer = Renderer::new(&gpu, wgpu::TextureFormat::Rgba8Unorm);
-    renderer.set_text_hinting(TEXT_HINTING);
-    let mut ui = Ui::with_theme(fonts(), theme(args.light), root(args.gallery));
+    renderer.set_text_hinting(args.view.hinting());
+    let mut ui = Ui::with_theme(
+        args.view.fonts(),
+        args.view.theme(args.light),
+        args.view.root(args.light),
+    );
     ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
     ui.frame(std::time::Duration::ZERO);
+    let mut click_frame = None;
     for &position in clicks {
         ui.handle_input(InputEvent::PointerMove(position));
         for pressed in [true, false] {
@@ -237,11 +273,23 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
                 pressed,
             });
         }
+        let start = std::time::Instant::now();
         ui.frame(std::time::Duration::ZERO);
+        click_frame = Some(start.elapsed().as_secs_f64());
     }
     let (list, _) = ui.frame(std::time::Duration::ZERO);
+    if let Some(took) = click_frame {
+        println!("frame after the last click: {:.2} ms", took * 1e3);
+    }
     let (image, stats) = renderer
-        .render_to_image(&gpu, list, width, height, scale, background(args.light))
+        .render_to_image(
+            &gpu,
+            list,
+            width,
+            height,
+            scale,
+            args.view.background(args.light),
+        )
         .map_err(|e| e.to_string())?;
 
     let file = std::fs::File::create(path).map_err(|e| format!("{}: {e}", path.display()))?;

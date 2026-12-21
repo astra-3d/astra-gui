@@ -8,7 +8,7 @@
 use astra_core::{Color, TextStyle};
 
 use crate::palette::Palette;
-use crate::theme::Theme;
+use crate::theme::{Look, Theme, ThemeKind};
 
 /// The interaction state a style is resolved for.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -36,6 +36,11 @@ pub struct Styles {
 }
 
 impl Styles {
+    /// Whether controls are drawn in Astra's own design.
+    fn is_astra(&self) -> bool {
+        self.theme.look == Look::Astra
+    }
+
     /// Derives the palette for `theme`.
     #[must_use]
     pub fn new(theme: Theme) -> Self {
@@ -111,6 +116,10 @@ pub struct FrameStyle {
     pub focus_ring: Color,
     /// Focus ring width.
     pub focus_ring_width: f32,
+    /// A thin light line inside the top edge of a raised box; transparent for none.
+    pub highlight: Color,
+    /// A tight shadow under a raised box; transparent for none.
+    pub shadow: Color,
 }
 
 impl FrameStyle {
@@ -127,7 +136,44 @@ impl FrameStyle {
             radius: lerp(self.radius, other.radius),
             focus_ring: self.focus_ring.mix(other.focus_ring, t),
             focus_ring_width: lerp(self.focus_ring_width, other.focus_ring_width),
+            highlight: self.highlight.mix(other.highlight, t),
+            shadow: self.shadow.mix(other.shadow, t),
         }
+    }
+
+    /// The frame of a control that stands up from the surface, such as a button. In the
+    /// reference look it is the same flat box as a field's.
+    #[must_use]
+    pub fn raised(styles: &Styles, state: Interaction) -> Self {
+        let p = &styles.palette;
+        let mut frame = Self::control(styles, state);
+        if !styles.is_astra() {
+            // Measured: push buttons and combo boxes are outlined in the border colour.
+            frame.border = p.anchors.border;
+            return frame;
+        }
+        let dark = styles.theme.kind == ThemeKind::Dark;
+        frame.background = if state.disabled {
+            p.raised.mix(p.anchors.surface, 0.6)
+        } else if state.pressed {
+            p.raised.mix(p.anchors.background, 0.45)
+        } else if state.hovered {
+            p.raised_hover
+        } else {
+            p.raised
+        };
+        if !state.focused {
+            frame.border = if dark {
+                frame.background.mix(p.anchors.text_muted, 0.12)
+            } else {
+                p.anchors.border
+            };
+        }
+        if !state.disabled && !state.pressed {
+            frame.highlight = Color::WHITE.with_alpha(if dark { 0.07 } else { 0.0 });
+            frame.shadow = Color::BLACK.with_alpha(if dark { 0.28 } else { 0.10 });
+        }
+        frame
     }
 
     /// The default control frame.
@@ -143,17 +189,25 @@ impl FrameStyle {
         } else {
             p.field
         };
+        let astra = styles.is_astra();
         Self {
             background,
-            border: p.field_border,
-            border_width: m.border_width,
-            radius: m.control_radius,
-            focus_ring: if state.focused {
+            // Astra marks focus with an accent outline inside a soft halo.
+            border: if astra && state.focused {
                 p.anchors.accent
             } else {
-                Color::TRANSPARENT
+                p.field_border
+            },
+            border_width: m.border_width,
+            radius: m.control_radius,
+            focus_ring: match (state.focused, astra) {
+                (false, _) => Color::TRANSPARENT,
+                (true, true) => p.anchors.accent.with_alpha(0.28),
+                (true, false) => p.anchors.accent,
             },
             focus_ring_width: m.focus_ring_width,
+            highlight: Color::TRANSPARENT,
+            shadow: Color::TRANSPARENT,
         }
     }
 }
@@ -178,11 +232,8 @@ impl ButtonStyle {
     #[must_use]
     pub fn resolve(styles: &Styles, state: Interaction) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
-        let mut frame = FrameStyle::control(styles, state);
-        // Measured: push buttons are outlined in the border colour.
-        frame.border = p.anchors.border;
         Self {
-            frame,
+            frame: FrameStyle::raised(styles, state),
             text: styles.theme.typography.body.clone(),
             text_color: if state.disabled {
                 p.text_disabled
@@ -192,6 +243,32 @@ impl ButtonStyle {
             height: m.button_height,
             padding: m.control_padding,
         }
+    }
+
+    /// The button for a view's main action, filled with the accent. Use one per view.
+    #[must_use]
+    pub fn primary(styles: &Styles, state: Interaction) -> Self {
+        let p = &styles.palette;
+        let mut style = Self::resolve(styles, state);
+        if state.disabled {
+            return style;
+        }
+        let accent = p.anchors.accent;
+        style.frame.background = if state.pressed {
+            accent.mix(Color::BLACK, 0.14)
+        } else if state.hovered {
+            accent.mix(Color::WHITE, 0.14)
+        } else {
+            accent
+        };
+        style.frame.border = style.frame.background;
+        if style.frame.highlight.a > 0.0 {
+            // The accent is bright in the dark theme and needs a stronger one.
+            style.frame.highlight = Color::WHITE.with_alpha(0.28);
+        }
+        style.text = styles.theme.typography.title.clone();
+        style.text_color = p.on_accent;
+        style
     }
 }
 
@@ -205,6 +282,12 @@ pub struct SliderStyle {
     pub fill: Color,
     /// Corner radius of the fill.
     pub fill_radius: f32,
+    /// A line at the fill's end, marking the value; transparent for none.
+    pub marker: Color,
+    /// Thickness of the marker.
+    pub marker_width: f32,
+    /// From the box's top and bottom edges to the marker.
+    pub marker_inset: f32,
     /// Label and value font.
     pub text: TextStyle,
     /// Label colour.
@@ -231,14 +314,62 @@ impl SliderStyle {
         } else {
             p.anchors.text
         };
+        let active = state.pressed || state.hovered;
+        if styles.is_astra() {
+            let a = &p.anchors;
+            let tone = match (state.disabled, active) {
+                (true, _) => 0.10,
+                (false, false) => 0.24,
+                (false, true) => 0.32,
+            };
+            // The same step looks heavier on a light field.
+            let tone = match styles.theme.kind {
+                ThemeKind::Dark => tone,
+                ThemeKind::Light => tone * 0.65,
+            };
+            return Self {
+                frame: FrameStyle::control(
+                    styles,
+                    Interaction {
+                        hovered: false,
+                        pressed: false,
+                        ..state
+                    },
+                ),
+                fill: p.field.mix(a.text_muted, tone),
+                fill_radius: m.fill_radius,
+                marker: if state.disabled {
+                    p.text_disabled
+                } else {
+                    a.accent
+                },
+                marker_width: 2.0,
+                // The marker reaches the box's full height while the value is handled.
+                marker_inset: if active { 1.0 } else { 7.0 },
+                text: styles.theme.typography.body.clone(),
+                label_color: if state.disabled {
+                    p.text_disabled
+                } else {
+                    a.text.mix(a.text_muted, 0.45)
+                },
+                value_color: text_color,
+                on_fill_color: text_color,
+                label_inset: m.control_padding,
+                value_inset: m.control_padding,
+                height: m.control_height,
+            };
+        }
         let fill = if state.disabled {
             p.anchors.accent.mix(p.field, 0.6)
-        } else if state.pressed || state.hovered {
+        } else if active {
             p.anchors.accent.mix(Color::WHITE, 0.08)
         } else {
             p.anchors.accent
         };
         Self {
+            marker: Color::TRANSPARENT,
+            marker_width: 0.0,
+            marker_inset: 0.0,
             frame: FrameStyle::control(
                 styles,
                 Interaction {
@@ -270,6 +401,15 @@ impl SliderStyle {
     }
 }
 
+/// What a combo box shows at its right end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropIndicator {
+    /// A chevron, on the box itself.
+    Chevron,
+    /// A bevelled button with a solid triangle.
+    Button,
+}
+
 /// How a combo box looks.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ComboStyle {
@@ -279,8 +419,12 @@ pub struct ComboStyle {
     pub text: TextStyle,
     /// Value colour.
     pub text_color: Color,
+    /// Colour of the label at the left.
+    pub label_color: Color,
     /// From the box's left edge to the value.
     pub text_inset: f32,
+    /// What marks the box as a drop-down.
+    pub indicator: DropIndicator,
     /// The drop-down arrow.
     pub arrow: Color,
     /// Width and height of the arrow, a downward triangle.
@@ -307,13 +451,39 @@ impl ComboStyle {
         } else {
             p.anchors.text
         };
-        let mut frame = FrameStyle::control(styles, state);
-        // Measured: combo boxes are outlined in the border colour, not the field outline.
-        frame.border = p.anchors.border;
+        let frame = FrameStyle::raised(styles, state);
+        if styles.is_astra() {
+            let a = &p.anchors;
+            return Self {
+                frame,
+                text: styles.theme.typography.body.clone(),
+                text_color,
+                label_color: if state.disabled {
+                    p.text_disabled
+                } else {
+                    a.text.mix(a.text_muted, 0.45)
+                },
+                text_inset: m.control_padding,
+                indicator: DropIndicator::Chevron,
+                arrow: if state.disabled {
+                    p.text_disabled
+                } else {
+                    a.text_muted
+                },
+                arrow_size: (8.0, 4.0),
+                button_width: 28.0,
+                button_light: Color::TRANSPARENT,
+                button_shade: Color::TRANSPARENT,
+                button_dark: Color::TRANSPARENT,
+                height: m.combo_height,
+            };
+        }
         Self {
             frame,
             text: styles.theme.typography.body.clone(),
             text_color,
+            label_color: text_color,
+            indicator: DropIndicator::Button,
             // Measured: the value's origin is 5 px into the box.
             text_inset: 5.0,
             // Fitted: the arrow measures #B5B5B6, text 37% toward the field.
@@ -377,7 +547,12 @@ impl TextFieldStyle {
                 ..state
             },
         );
-        let (selection, selected_text_color) = if state.focused {
+        let astra = styles.is_astra();
+        let (selection, selected_text_color) = if astra {
+            // A tint keeps the text's own colour readable over it.
+            let tint = if state.focused { 0.38 } else { 0.16 };
+            (p.field.mix(p.anchors.accent, tint), text_color)
+        } else if state.focused {
             (p.anchors.accent, p.on_accent)
         } else {
             // Kept but inactive, as Qt shows a selection in an unfocused field.
@@ -393,11 +568,15 @@ impl TextFieldStyle {
                 p.anchors.text_muted
             },
             // As the combo box's value, so values line up down a panel.
-            text_inset: 5.0,
+            text_inset: if astra { m.control_padding } else { 5.0 },
             selection,
             selected_text_color,
-            caret: p.anchors.text,
-            caret_width: 1.0,
+            caret: if astra {
+                p.anchors.accent
+            } else {
+                p.anchors.text
+            },
+            caret_width: if astra { 1.5 } else { 1.0 },
             composition_underline: text_color,
             height: m.combo_height,
         }
@@ -437,6 +616,10 @@ pub struct PopupStyle {
     pub highlight_text: Color,
     /// Text colour of the item currently chosen.
     pub selected_text: Color,
+    /// Check mark at the right of the chosen item; transparent for none.
+    pub check: Color,
+    /// Corner radius of the highlight.
+    pub item_radius: f32,
     /// Gap between the control and its popup.
     pub gap: f32,
 }
@@ -446,7 +629,36 @@ impl PopupStyle {
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
+        if styles.is_astra() {
+            let dark = styles.theme.kind == ThemeKind::Dark;
+            return Self {
+                background: if dark { p.raised } else { Color::WHITE },
+                border: p.anchors.border,
+                border_width: m.border_width,
+                radius: m.control_radius + 3.0,
+                shadow: Color::BLACK.with_alpha(if dark { 0.5 } else { 0.18 }),
+                shadow_blur: 28.0,
+                shadow_offset: 10.0,
+                padding: 4.0,
+                item_height: m.control_height - 2.0,
+                item_inset: m.control_padding,
+                text: styles.theme.typography.body.clone(),
+                text_color: p.anchors.text,
+                item_highlight: if dark {
+                    p.raised.mix(p.anchors.text_muted, 0.2)
+                } else {
+                    p.hover
+                },
+                highlight_text: p.text_strong,
+                selected_text: p.text_strong,
+                check: p.anchors.accent,
+                item_radius: m.control_radius - 1.0,
+                gap: 6.0,
+            };
+        }
         Self {
+            check: Color::TRANSPARENT,
+            item_radius: m.card_radius - 1.0,
             background: p.anchors.surface,
             border: p.anchors.border,
             border_width: m.border_width,
@@ -561,13 +773,21 @@ impl ToggleStyle {
         } else {
             (
                 p.anchors.accent,
-                p.anchors.text_muted,
+                if styles.is_astra() && styles.theme.kind == ThemeKind::Dark {
+                    p.anchors.text
+                } else {
+                    p.anchors.text_muted
+                },
                 p.on_accent,
                 p.anchors.text,
             )
         };
         Self {
-            track: frame.background,
+            track: if styles.is_astra() && !state.disabled {
+                p.raised_hover.mix(p.anchors.text_muted, 0.16)
+            } else {
+                frame.background
+            },
             track_on,
             track_border: frame.border,
             border_width: m.border_width,
@@ -575,7 +795,7 @@ impl ToggleStyle {
             thumb_on,
             width: m.toggle_width,
             height: m.toggle_height,
-            thumb_inset: 2.0,
+            thumb_inset: if styles.is_astra() { 3.0 } else { 2.0 },
             focus_ring: frame.focus_ring,
             focus_ring_width: m.focus_ring_width,
             text: styles.theme.typography.body.clone(),
@@ -663,14 +883,19 @@ impl TooltipStyle {
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
+        let astra = styles.is_astra();
         // Reasoned, not measured: the raised surface tone, outlined like cards, in the
         // small text size.
         Self {
-            background: p.surface_alt,
+            background: if astra { p.raised } else { p.surface_alt },
             border: p.anchors.border,
             border_width: m.border_width,
-            radius: m.card_radius,
-            padding: (8.0, 4.0),
+            radius: if astra {
+                m.control_radius
+            } else {
+                m.card_radius
+            },
+            padding: if astra { (10.0, 7.0) } else { (8.0, 4.0) },
             text: styles.theme.typography.small.clone(),
             text_color: p.anchors.text,
             shadow: Color::BLACK.with_alpha(0.3),
@@ -681,7 +906,8 @@ impl TooltipStyle {
     }
 }
 
-/// How a titled section card looks: a title above an outlined card.
+/// How a titled section card looks: a title and a column of rows, with the title above
+/// the card or inside it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CardStyle {
     /// Interior; transparent to show the surface beneath.
@@ -700,9 +926,11 @@ pub struct CardStyle {
     pub title: TextStyle,
     /// Title colour.
     pub title_color: Color,
-    /// Vertical space the title takes above the card.
+    /// Whether the title is inside the card.
+    pub title_inside: bool,
+    /// Vertical space the title takes above the rows.
     pub title_height: f32,
-    /// From the title's baseline to the card's top edge.
+    /// From the title's baseline to the end of its space.
     pub title_baseline_gap: f32,
     /// From the card's left edge to the title.
     pub title_inset: f32,
@@ -713,7 +941,28 @@ impl CardStyle {
     #[must_use]
     pub fn resolve(styles: &Styles) -> Self {
         let (m, p) = (&styles.theme.metrics, &styles.palette);
+        if styles.is_astra() {
+            return Self {
+                background: p.anchors.surface,
+                border: p.separator,
+                border_width: m.border_width,
+                radius: m.card_radius,
+                // The title's space separates it from the rows.
+                padding: astra_core::Insets {
+                    top: 0.0,
+                    ..m.card_padding
+                },
+                spacing: m.row_spacing,
+                title: styles.theme.typography.title.clone(),
+                title_color: p.anchors.text,
+                title_inside: true,
+                title_height: m.section_title_height,
+                title_baseline_gap: 14.0,
+                title_inset: m.card_padding.left + 1.0,
+            };
+        }
         Self {
+            title_inside: false,
             background: Color::TRANSPARENT,
             border: p.anchors.border,
             border_width: m.border_width,
@@ -761,7 +1010,12 @@ mod tests {
 
     #[test]
     fn states_change_the_look_in_both_presets() {
-        for theme in [Theme::dark(), Theme::light()] {
+        for theme in [
+            Theme::dark(),
+            Theme::light(),
+            Theme::reference_dark(),
+            Theme::reference_light(),
+        ] {
             let styles = Styles::new(theme);
             let rest = ButtonStyle::resolve(&styles, Interaction::default());
             let hover = ButtonStyle::resolve(
@@ -802,7 +1056,7 @@ mod tests {
 
     #[test]
     fn slider_rows_match_the_reference() {
-        let styles = Styles::default();
+        let styles = Styles::new(Theme::reference_dark());
         let s = SliderStyle::resolve(&styles, Interaction::default());
         assert_eq!(s.frame.background.to_rgba8()[..3], [0x4B, 0x4B, 0x4B]);
         assert_eq!(s.frame.border.to_rgba8()[..3], [0x53, 0x53, 0x53]);

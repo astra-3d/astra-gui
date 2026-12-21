@@ -2,11 +2,14 @@
 //! value, with the label at the left and the number at the right.
 
 use std::ops::RangeInclusive;
+use std::sync::Arc;
 
-use astra_core::{CursorIcon, NamedKey, PointerButton};
+use astra_core::{CursorIcon, NamedKey, Point, PointerButton, Rect};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
+use astra_render::DisplayList;
 use astra_style::SliderStyle;
+use astra_text::TextLayout;
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 use crate::common::{Prop, StateTweens, TextCache, interaction, paint_frame, text_origin};
@@ -167,7 +170,10 @@ impl Widget for Slider {
                 ..state
             },
         );
-        style.fill = rest.fill.mix(active.fill, hover.max(press));
+        let handled = hover.max(press);
+        style.fill = rest.fill.mix(active.fill, handled);
+        style.marker_inset =
+            rest.marker_inset + (active.marker_inset - rest.marker_inset) * handled;
         let value = self.value.get();
         let rect = cx.rect();
         paint_frame(cx.list(), rect, &style.frame);
@@ -178,9 +184,17 @@ impl Widget for Slider {
             let b = style.frame.border_width;
             let inner = rect.inflate(-b, -b);
             let width = (inner.width() * fraction).round().max(1.0);
-            let fill = astra_core::Rect::from_xywh(inner.min.x, inner.min.y, width, inner.height());
+            let fill = Rect::from_xywh(inner.min.x, inner.min.y, width, inner.height());
+            // The fill's end is nearly square; the box's own corners round its start.
+            let rounder = style.frame.radius - b > style.fill_radius + 1.0;
+            if rounder {
+                cx.list().push_rounded_clip(inner, style.frame.radius - b);
+            }
             cx.list()
                 .fill_rounded_rect(fill, style.fill_radius, style.fill);
+            if rounder {
+                cx.list().pop_clip();
+            }
             fill_rect = Some(fill);
         }
         let label = self.label.get();
@@ -190,15 +204,19 @@ impl Widget for Slider {
         let value_x = rect.max.x - style.value_inset - value_layout.size().width;
         let label_origin = text_origin(rect, &label, rect.min.x + style.label_inset);
         let value_origin = text_origin(rect, &value_layout, value_x);
+        if style.marker.a > 0.0 {
+            let texts = [(label_origin, &label), (value_origin, &value_layout)];
+            paint_marker(cx.list(), rect, &style, fraction, &texts);
+        }
         // Where the text crosses the fill and needs another colour there, each part is
         // drawn once, clipped to its side of the fill's edge.
         let split = fill_rect.filter(|_| {
-            style.on_fill_color != style.label_color || style.on_fill_color != style.value_color
+            style.on_fill_color != style.label_color && style.on_fill_color != style.value_color
         });
         let mut parts = vec![(rect, style.label_color, style.value_color)];
         if let Some(fill) = split {
-            let right = astra_core::Rect::new(fill.max.x, rect.min.y, rect.max.x, rect.max.y);
-            let left = astra_core::Rect::new(rect.min.x, rect.min.y, fill.max.x, rect.max.y);
+            let right = Rect::new(fill.max.x, rect.min.y, rect.max.x, rect.max.y);
+            let left = Rect::new(rect.min.x, rect.min.y, fill.max.x, rect.max.y);
             parts = vec![
                 (left, style.on_fill_color, style.on_fill_color),
                 (right, style.label_color, style.value_color),
@@ -288,5 +306,41 @@ impl Widget for Slider {
 
     fn value(&self) -> Option<String> {
         Some(self.format(self.value.get_untracked()))
+    }
+}
+
+/// The line at the fill's end. Where it would cross the label or the value it parts, so
+/// that only its ends show above and below the text.
+fn paint_marker(
+    list: &mut DisplayList,
+    rect: Rect,
+    style: &SliderStyle,
+    fraction: f32,
+    texts: &[(Point, &Arc<TextLayout>)],
+) {
+    /// Clear space between the marker and the corners or the text.
+    const CLEAR: f32 = 3.0;
+    let w = style.marker_width;
+    let track = rect.inflate(-style.frame.border_width, -style.frame.border_width);
+    let end = track.min.x + (track.width() * fraction).round();
+    let first = track.min.x + CLEAR;
+    let x = (end - w).clamp(first, (track.max.x - CLEAR - w).max(first));
+    let (top, bottom) = (
+        rect.min.y + style.marker_inset,
+        rect.max.y - style.marker_inset,
+    );
+    let mut bar = |y0: f32, y1: f32| {
+        let bar = Rect::new(x, y0, x + w, y1);
+        list.fill_rounded_rect(bar, w / 2.0, style.marker);
+    };
+    let crosses = texts.iter().any(|(origin, layout)| {
+        x + w > origin.x - CLEAR && x < origin.x + layout.size().width + CLEAR
+    });
+    if crosses {
+        let tick = (rect.height() * 0.16).round();
+        bar(track.min.y, track.min.y + tick);
+        bar(track.max.y - tick, track.max.y);
+    } else {
+        bar(top, bottom);
     }
 }
