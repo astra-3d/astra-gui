@@ -1,6 +1,7 @@
 //! A small procedural terrain and its contour lines: the content the studio shows.
 
 use astra::Point;
+use std::sync::LazyLock;
 
 /// The highest possible elevation, in metres.
 pub const SUMMIT: f32 = 2400.0;
@@ -44,8 +45,16 @@ impl Shape {
     }
 }
 
+/// Unit vectors all around: finding a sine and a cosine for each corner of each cell would
+/// take most of the time.
+static DIRECTIONS: LazyLock<Vec<[f32; 2]>> = LazyLock::new(|| {
+    let turn = |i: usize| i as f32 / 1024.0 * std::f32::consts::TAU;
+    (0..1024).map(|i| [turn(i).cos(), turn(i).sin()]).collect()
+});
+
 /// Gradient noise in about -0.7 to 0.7, smooth, zero on average.
 fn noise(x: f32, y: f32, seed: u32) -> f32 {
+    let directions = &**DIRECTIONS;
     let (x0, y0) = (x.floor(), y.floor());
     let (fx, fy) = (x - x0, y - y0);
     let corner = |ix: f32, iy: f32| {
@@ -55,8 +64,8 @@ fn noise(x: f32, y: f32, seed: u32) -> f32 {
         h = (h ^ (h >> 15)).wrapping_mul(0x2C1B_3C6D);
         h = (h ^ (h >> 12)).wrapping_mul(0x297A_2D39);
         h ^= h >> 15;
-        let angle = h as f32 / u32::MAX as f32 * std::f32::consts::TAU;
-        angle.cos() * (x - ix) + angle.sin() * (y - iy)
+        let [cos, sin] = directions[(h >> 22) as usize];
+        cos * (x - ix) + sin * (y - iy)
     };
     let fade = |t: f32| t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
     let lerp = |a: f32, b: f32, t: f32| a + (b - a) * t;
@@ -153,6 +162,61 @@ impl Grid {
     }
 }
 
+/// A piece of a contour line: the line's number and the ends.
+pub type Piece = (u32, Point, Point);
+
+/// The contour lines of a map, in units of its width. A map that changes size, as it does
+/// while a drawer slides, is then drawn again without computing them again.
+#[derive(Default)]
+pub struct Lines {
+    /// The shape sampled, the columns, and the height in eighths of the width.
+    key: Option<(Shape, usize, usize)>,
+    grid: Option<Grid>,
+    /// The pieces last asked for, per slot, with their interval.
+    pieces: [(f32, Vec<Piece>); 2],
+    /// How often the shape was sampled.
+    #[cfg(test)]
+    samples: usize,
+}
+
+impl Lines {
+    /// Gets ready for a map of `width` by `height` pixels with a sample at least every
+    /// `step` pixels. The sizes go in stages, so most changes of size sample nothing.
+    pub fn prepare(&mut self, shape: &Shape, width: f32, height: f32, step: f32) {
+        let columns = ((width / step).ceil().max(1.0) as usize).next_multiple_of(64);
+        let eighths = (height / width * 8.0).ceil().max(1.0) as usize;
+        let key = (*shape, columns, eighths);
+        if self.key != Some(key) {
+            self.key = Some(key);
+            let height = eighths as f32 / 8.0;
+            self.grid = Some(Grid::sample(shape, 1.0, height, 1.0 / columns as f32));
+            self.pieces = Default::default();
+            #[cfg(test)]
+            {
+                self.samples += 1;
+            }
+        }
+    }
+
+    /// The lines at the multiples of `interval`. They run from 0 to 1 across, and down
+    /// from the middle of the map in both directions. Each slot keeps one interval.
+    pub fn at(&mut self, slot: usize, interval: f32) -> &[Piece] {
+        let (kept, pieces) = &mut self.pieces[slot];
+        if let (Some(grid), Some((_, _, eighths))) = (&self.grid, self.key)
+            && *kept != interval
+        {
+            *kept = interval;
+            pieces.clear();
+            let middle = eighths as f32 / 16.0;
+            grid.contours(interval, |line, a, b| {
+                let centred = |p: Point| Point::new(p.x, p.y - middle);
+                pieces.push((line, centred(a), centred(b)));
+            });
+        }
+        pieces
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -180,6 +244,24 @@ mod tests {
         // Off by a little where the ground creases inside a cell, but not on average.
         let mean = error / pieces as f32;
         assert!(mean < 6.0, "{mean} m");
+    }
+
+    #[test]
+    fn a_map_that_changes_size_keeps_its_lines() {
+        let mut lines = Lines::default();
+        // A drawer of 300 pixels slides out over 30 frames.
+        for i in 0..30 {
+            lines.prepare(&SHAPE, 1000.0 - i as f32 * 10.0, 600.0, 4.0);
+            assert!(lines.at(0, 100.0).len() > 200);
+        }
+        assert!(lines.samples <= 4, "{}", lines.samples);
+        // Where the lines are does not depend on the size.
+        let (_, a, b) = lines.at(0, 100.0)[50];
+        let line = lines.at(0, 100.0)[50].0;
+        let km = SHAPE.extent;
+        let (x, y) = ((a.x + b.x) / 2.0 - 0.5, (a.y + b.y) / 2.0);
+        let h = SHAPE.elevation(x * km, y * km);
+        assert!((h - line as f32 * 100.0).abs() < 20.0, "{h} {line}");
     }
 
     #[test]

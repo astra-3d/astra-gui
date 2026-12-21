@@ -265,10 +265,10 @@ These are targets. Each is checked by a benchmark or a counter as soon as the co
 |---|---|---|
 | Idle | No frames and no periodic wake-ups while nothing changes | 2 frames in 10 s, both at window creation; none afterwards (`showcase --idle 10`, M1). With the widget tree: 2 frames in 4 s (`tiles --exit-after 4`, M3), and an idle `Ui::frame` visits nothing |
 | Interactive frame, showcase shell | UI-thread work under 4 ms, half of a 120 Hz frame | The slowest p95 in the gallery benchmark was 0.276 ms for opening Settings. See the shell benchmark below. |
-| Steady-state frame | No heap allocation when painting an unchanged tree | Instance preparation reuses its buffers (unit test); the whole frame is not checked yet |
+| Steady-state frame | No heap allocation when painting an unchanged tree | An unchanged tree allocates nothing. One changed widget costs the same small number of allocations (25) among 10 rows and among 400, and drawing a list again costs the same (15, wgpu's own) for both. `crates/astra/tests/allocations.rs` keeps it so |
 | Draw calls | Proportional to layers × primitive kinds, independent of widget count | 1 draw call for any number of shapes (M1) |
 | Node graph | 5,000 nodes and 10,000 links pan and zoom at 60 fps on an integrated GPU | Run `cargo bench -p astra-nodegraph --bench navigation` for the offscreen benchmark. It includes GPU completion and excludes window presentation and application previews. |
-| Cold start | First frame under 200 ms in a release build | Two gallery runs took 296 and 595 ms to first presentation from runner startup. These samples include window and GPU setup, exclude process launch and do not control for system caches. |
+| Cold start | First frame under 200 ms in a release build | `RunReport::startup` lists the steps. In the runs so far, most of the time passes before the operating system hands over the event loop and the window; GPU, renderer, fonts, layout and the first drawing are the smaller part. To be measured on a quiet machine. Earlier, two gallery runs took 296 and 595 ms to first presentation from runner startup. These samples include window and GPU setup, exclude process launch and do not control for system caches. |
 
 ### Viewport benchmark
 
@@ -297,6 +297,8 @@ Apple M1 Pro, release profile, 100 samples per operation, 2026-12-21.
 | Open menu | 0.032 ms | 0.034 ms |
 | Open settings | 0.181 ms | 0.276 ms |
 | Resize window | 0.031 ms | 0.082 ms |
+
+The benchmark also slides the studio's drawer, which changes the width of the contour map with every frame. The map keeps its lines in units of its width and samples the terrain only when the size passes a stage. Old and new versions ran in turn, four times each, on a busy machine: the medians were 8.8 to 14.1 ms before and 0.58 to 0.74 ms after. The ratio holds; the absolute values are to be measured again on a quiet machine.
 
 The benchmark checks that a settled shell requests no frame and has no pending timer. For a windowed check, `cargo run -p showcase --release -- --gallery --idle 5` prints the frame count and first and last presentation times. Pointer motion and window events can request more frames.
 

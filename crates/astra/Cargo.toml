@@ -35,3 +35,6 @@ astra-text.workspace = true
 astra-ui.workspace = true
 astra-viewport = { workspace = true, optional = true }
 astra-widgets = { workspace = true, optional = true }
+
+[dev-dependencies]
+stats_alloc = "0.1.10"

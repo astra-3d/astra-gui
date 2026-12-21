@@ -67,6 +67,9 @@ pub struct RunReport {
     pub inputs: u64,
     /// Time from runner startup to the first presentation, including window and GPU setup.
     pub first_present: Option<Duration>,
+    /// What start-up had finished by when, up to the first presentation. The times count
+    /// from runner startup.
+    pub startup: Vec<(&'static str, Duration)>,
     /// Time of the final presentation relative to startup, for idle checks.
     pub last_present: Option<Duration>,
     /// The GPU adapter that was used.
@@ -434,12 +437,23 @@ impl<C: Content> Runner<C> {
         platform.exit();
     }
 
+    /// Notes that a step of start-up is done.
+    fn reached(&mut self, step: &'static str) {
+        if self.report.first_present.is_none() {
+            self.report.startup.push((step, self.started.elapsed()));
+        }
+    }
+
     fn open(&mut self, platform: &Platform<'_>) -> Result<(), AppError> {
+        self.reached("event loop");
         let window = platform.create_window(&self.options.window)?;
+        self.reached("window");
         let (width, height) = window.physical_size();
         let (gpu, surface) = GpuContext::new_with_window(window.clone(), width, height)?;
+        self.reached("GPU device");
         let mut renderer = Renderer::new(&gpu, surface.format());
         renderer.set_text_hinting(self.options.text_hinting);
+        self.reached("renderer");
         self.report.adapter = gpu.adapter_summary();
         self.scale = self.options.ui_scale.effective(window.scale_factor());
         window.request_redraw();
@@ -453,6 +467,7 @@ impl<C: Content> Runner<C> {
             });
         }
         self.content.attach_window(&window);
+        self.reached("fonts and interface");
         self.state = Some(State {
             window,
             gpu,
@@ -463,6 +478,7 @@ impl<C: Content> Runner<C> {
     }
 
     fn redraw(&mut self) -> Result<(), AppError> {
+        self.reached("first redraw");
         let Some(state) = self.state.as_mut() else {
             return Ok(());
         };
@@ -516,6 +532,9 @@ impl<C: Content> Runner<C> {
         state.window.pre_present_notify();
         frame.present(&state.gpu);
         let elapsed = self.started.elapsed();
+        if self.report.first_present.is_none() {
+            self.report.startup.push(("presented", elapsed));
+        }
         self.report.first_present.get_or_insert(elapsed);
         self.report.last_present = Some(elapsed);
         self.report.frames += 1;

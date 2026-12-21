@@ -280,6 +280,9 @@ fn windowed(args: &Args) -> Result<(), String> {
         && let (Some(first), Some(last)) = (report.first_present, report.last_present)
     {
         println!("first presentation {first:.2?}, last presentation {last:.2?} after startup");
+        for (step, at) in &report.startup {
+            println!("  {:>7.1} ms  {step}", at.as_secs_f64() * 1000.);
+        }
     }
     Ok(())
 }

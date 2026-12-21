@@ -4,8 +4,11 @@
 mod gallery;
 #[path = "../src/relief.rs"]
 mod relief;
-// The benchmark uses the elevation sampler, not the Studio contour extractor.
-#[allow(dead_code)]
+// Clippy and tests build this file too, with the modules' own tests left out.
+#[allow(dead_code, unused_imports)]
+#[path = "../src/studio.rs"]
+mod studio;
+#[allow(dead_code, unused_imports)]
 #[path = "../src/terrain.rs"]
 mod terrain;
 
@@ -58,8 +61,10 @@ fn sample(
         reset(ui, *time);
     }
     times.sort_unstable();
+    // The fastest is the one the rest of the machine disturbed least.
     println!(
-        "{name:<24} median {:>8.3} ms   p95 {:>8.3} ms",
+        "{name:<24} best {:>8.3} ms   median {:>8.3} ms   p95 {:>8.3} ms",
+        times[0].as_secs_f64() * 1000.,
         times[SAMPLES / 2].as_secs_f64() * 1000.,
         times[SAMPLES * 95 / 100 - 1].as_secs_f64() * 1000.
     );
@@ -131,4 +136,18 @@ fn main() {
         |ui, i| ui.set_size(Size::new(1440. - (i % 30) as f32, 860. - (i % 20) as f32)),
         |_, _| {},
     );
+
+    // The studio, whose map changes its width with every frame of a sliding drawer.
+    let theme = astra::style::Theme::default();
+    let root = studio::root(&theme);
+    let mut ui = Ui::with_theme(FontSystem::new(), theme, root);
+    ui.set_size(Size::new(1440., 860.));
+    ui.frame(time);
+    let toggle = center(&ui, "Sidebar");
+    let slide = |ui: &mut Ui, i: usize| {
+        if i.is_multiple_of(20) {
+            click(ui, toggle);
+        }
+    };
+    sample(&mut ui, &mut time, "Slide studio drawer", slide, |_, _| {});
 }

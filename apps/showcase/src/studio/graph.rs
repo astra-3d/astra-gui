@@ -1,8 +1,9 @@
 //! The terrain document owns validation, history and evaluation. The editor only
 //! sees the current snapshot and submits requests.
+use crate::terrain::Grid;
+
 use super::{
-    Document, Element, Flex, Grid, Ink, Insets, MARGIN, Point, Rect, SUMMIT, Shape, Signal, memo,
-    signal,
+    Document, Element, Flex, Ink, Insets, MARGIN, Point, Rect, SUMMIT, Shape, Signal, memo, signal,
 };
 use astra::{
     Vec2,

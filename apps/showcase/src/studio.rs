@@ -1,4 +1,6 @@
 //! The terrain studio shares its graph and inspector signals with the map.
+// Spelled out because the benchmark includes this file by its path.
+#[path = "studio/graph.rs"]
 mod graph;
 
 use astra::layout::{Extent, SizeHint};
@@ -12,7 +14,7 @@ use astra::widgets::{
 };
 use astra::{Color, Insets, Point, Rect};
 
-use crate::terrain::{Grid, SUMMIT, Shape};
+use crate::terrain::{Lines, SUMMIT, Shape};
 
 const MARGIN: f32 = 14.0;
 const SIDEBAR: f32 = 248.0;
@@ -456,6 +458,7 @@ fn map(d: Document, ink: Ink) -> Element {
             String::new()
         }
     });
+    let mut lines = Lines::default();
     Element::new(Painter::new(SizeHint::default(), move |list, rect| {
         card(list, rect, &ink);
         let Some(shape) = result.get() else { return };
@@ -475,7 +478,8 @@ fn map(d: Document, ink: Ink) -> Element {
             width: 1.0,
         };
         if !inner.is_empty() {
-            draw_contours(list, inner, &shape, &settings, &ink);
+            lines.prepare(&shape, inner.width(), inner.height(), settings.step);
+            draw_contours(list, inner, &mut lines, &settings, &ink);
         }
         list.pop_clip();
     }))
@@ -496,11 +500,17 @@ struct Contours {
     width: f32,
 }
 
-fn draw_contours(list: &mut DisplayList, area: Rect, shape: &Shape, c: &Contours, ink: &Ink) {
-    let grid = Grid::sample(shape, area.width(), area.height(), c.step);
+fn draw_contours(list: &mut DisplayList, area: Rect, lines: &mut Lines, c: &Contours, ink: &Ink) {
     let canvas = ink.p.anchors.canvas;
-    let at = |p: Point| Point::new(area.min.x + p.x, area.min.y + p.y);
-    grid.contours(c.interval, |line, a, b| {
+    let (size, middle) = (area.width(), area.center().y);
+    let at = |p: Point| Point::new(area.min.x + p.x * size, middle + p.y * size);
+    // The lines may reach further up and down than the map does.
+    let reach = area.height() / 2.0 / size;
+    let shown = |a: Point, b: Point| a.y.abs() <= reach || b.y.abs() <= reach;
+    for &(line, a, b) in lines.at(0, c.interval) {
+        if !shown(a, b) {
+            continue;
+        }
         let height = line as f32 * c.interval;
         let index = c.index && line.is_multiple_of(5);
         let color = if height < c.water {
@@ -518,13 +528,13 @@ fn draw_contours(list: &mut DisplayList, area: Rect, shape: &Shape, c: &Contours
         };
         let width = if index { c.width * 1.7 } else { c.width };
         list.line(at(a), at(b), width, color);
-    });
+    }
     if c.water > 0.0 {
         // The shoreline itself, wherever the water level falls between two lines.
-        grid.contours(c.water, |line, a, b| {
-            if line == 1 {
+        for &(line, a, b) in lines.at(1, c.water) {
+            if line == 1 && shown(a, b) {
                 list.line(at(a), at(b), c.width * 2.0, ink.water(0.0));
             }
-        });
+        }
     }
 }
