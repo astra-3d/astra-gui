@@ -1,9 +1,7 @@
 //! The Astra showcase.
 //!
-//! Four views. The chat demo streams local replies. The studio, a small terrain tool in Astra's own look, whose inspector
-//! reshapes the map as it is used. The gallery, every standard widget in its states. And
-//! Astra Terrain, a node editor for landscapes in the editor look, whose design is in
-//! `docs/astra-terrain/`.
+//! Three views. The chat demo streams local replies. The studio, a small terrain tool in Astra's own look, whose inspector
+//! reshapes the map as it is used. And the gallery, every standard widget in its states.
 //!
 //! ```text
 //! showcase                                   open a window
@@ -17,14 +15,12 @@
 //!
 //! --chat                                     show the chat demo instead
 //! --gallery                                  show the widget gallery instead
-//! --terrain                                  show Astra Terrain instead
-//! --light                                    use the light theme (Astra Terrain is always dark)
+//! --light                                    use the light theme
 //! ```
 //!
 //! `ASTRA_UI_SCALE` sets the interface scale of the window, for example `1.25`.
 
 mod chat;
-mod editor;
 mod gallery;
 mod relief;
 mod studio;
@@ -38,10 +34,7 @@ use astra::render::{GpuContext, Renderer, wgpu};
 use astra::style::{Theme, UiScale};
 use astra::text::FontSystem;
 use astra::ui::{InputEvent, Ui};
-use astra::{Color, FontFamily, Point, PointerButton, Size};
-
-/// The font of Astra Terrain, bundled so that it looks the same on every machine.
-const INTER: &[u8] = include_bytes!("../../../assets/fonts/InterVariable.ttf");
+use astra::{Color, Point, PointerButton, Size};
 
 /// What the window shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,17 +42,12 @@ enum View {
     Studio,
     Chat,
     Gallery,
-    Terrain,
 }
 
 impl View {
     /// The selected view's palette and typography.
     fn theme(self, light: bool) -> Theme {
         match (self, light) {
-            // Its design has no light version.
-            (View::Terrain, _) => {
-                Theme::editor_dark().with_font_family(FontFamily::named("Inter Variable"))
-            }
             (View::Chat, _) => chat::theme(light),
             (_, false) => Theme::dark(),
             (_, true) => Theme::light(),
@@ -68,12 +56,6 @@ impl View {
 
     fn fonts(self) -> FontSystem {
         match self {
-            View::Terrain => {
-                // Only the bundled font, so nothing depends on what is installed.
-                let mut fonts = FontSystem::without_system_fonts();
-                fonts.register_font(INTER.to_vec());
-                fonts
-            }
             View::Chat => {
                 let mut fonts = FontSystem::new();
                 chat::register_font(&mut fonts);
@@ -83,13 +65,11 @@ impl View {
         }
     }
 
-    /// `patient` waits for slow content instead of filling it in later.
-    fn root(self, light: bool, patient: bool) -> astra::ui::Element {
+    fn root(self, light: bool) -> astra::ui::Element {
         match self {
             View::Studio => studio::root(&self.theme(light)),
             View::Chat => chat::root(),
             View::Gallery => gallery::root(light),
-            View::Terrain => editor::root(patient),
         }
     }
 
@@ -177,14 +157,13 @@ fn parse_args() -> Result<Args, String> {
             }
             "--chat" => args.view = View::Chat,
             "--gallery" => args.view = View::Gallery,
-            "--terrain" | "--replica" => args.view = View::Terrain,
             "--light" => args.light = true,
             "--window-buttons" => args.window_buttons = true,
             "--help" | "-h" => {
                 return Err("usage: showcase [--frames N | --idle SECONDS] \
                             [--screenshot PATH [--size WxH] [--scale S] [--click X,Y]... [--hover X,Y] \
                             [--window-buttons]] \
-                            [--chat | --gallery | --terrain] [--light]"
+                            [--chat | --gallery] [--light]"
                     .into());
             }
             other => return Err(format!("unknown argument {other}")),
@@ -247,12 +226,8 @@ fn windowed(args: &Args) -> Result<(), String> {
         exit_after: idle.map(std::time::Duration::from_secs_f64),
         theme: view.theme(light),
     };
-    let report = astra::run_ui(
-        options,
-        move || view.fonts(),
-        move || view.root(light, false),
-    )
-    .map_err(|e| e.to_string())?;
+    let report = astra::run_ui(options, move || view.fonts(), move || view.root(light))
+        .map_err(|e| e.to_string())?;
     println!("adapter: {}", report.adapter);
     println!(
         "frames presented: {}, input events: {}",
@@ -276,7 +251,7 @@ fn screenshot(args: &Args, path: &PathBuf) -> Result<(), String> {
     let mut ui = Ui::with_theme(
         args.view.fonts(),
         args.view.theme(args.light),
-        args.view.root(args.light, true),
+        args.view.root(args.light),
     );
     ui.set_size(Size::new(width as f32 / scale, height as f32 / scale));
     // The title bar as it is on Windows and Linux, which leave the buttons to it.
@@ -365,8 +340,8 @@ mod tests {
     #[test]
     fn every_control_has_a_name() {
         let mut unnamed = Vec::new();
-        for view in [View::Studio, View::Chat, View::Gallery, View::Terrain] {
-            let mut ui = Ui::with_theme(view.fonts(), view.theme(false), view.root(false, true));
+        for view in [View::Studio, View::Chat, View::Gallery] {
+            let mut ui = Ui::with_theme(view.fonts(), view.theme(false), view.root(false));
             ui.set_size(Size::new(1440.0, 860.0));
             ui.frame(std::time::Duration::ZERO);
             check(&ui, view, "", &mut unnamed);

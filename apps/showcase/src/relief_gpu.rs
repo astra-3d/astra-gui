@@ -6,8 +6,8 @@ use astra::render::{
 };
 
 const N: usize = 160;
-pub(crate) const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
-pub(crate) const SAMPLES: u32 = 4;
+const DEPTH: wgpu::TextureFormat = wgpu::TextureFormat::Depth24Plus;
+const SAMPLES: u32 = 4;
 type Vertex = [f32; 8];
 
 struct Mesh {
@@ -102,13 +102,13 @@ impl Mesh {
         }
     }
 }
-pub(crate) struct Attachments {
-    pub(crate) size: (u32, u32),
-    pub(crate) depth: wgpu::TextureView,
-    pub(crate) color: wgpu::TextureView,
+struct Attachments {
+    size: (u32, u32),
+    depth: wgpu::TextureView,
+    color: wgpu::TextureView,
 }
 impl Attachments {
-    pub(crate) fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
+    fn new(device: &wgpu::Device, width: u32, height: u32) -> Self {
         let attachment = |format| {
             device
                 .create_texture(&wgpu::TextureDescriptor {

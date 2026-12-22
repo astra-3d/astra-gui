@@ -1,7 +1,7 @@
 //! The editor look: dense, square-cut and neutral, for professional tools whose content
 //! should be the only colourful thing on screen.
 //!
-//! The values come from the design in `docs/astra-terrain/`. An application that draws its
+//! The values come from the design of Astra Terrain. An application that draws its
 //! own surfaces in this look takes their colours from [`EditorTones`].
 
 use astra_core::{Color, FontFamily, FontWeight, Insets, LineHeight, TextStyle};

@@ -11,9 +11,6 @@ libraries; see the `astra-clean-room` skill.
 | `fonts/NotoSans-Regular.ttf` | [notofonts/latin-greek-cyrillic](https://github.com/notofonts/latin-greek-cyrillic), release `NotoSans-v2.015`, `NotoSans/hinted/ttf/` | 2.015 | SIL Open Font License 1.1 ([`fonts/OFL-NotoSans.txt`](fonts/OFL-NotoSans.txt)) | `478c558ea716033cd60c03438f628dfa75694dcf6b5f6d505a2f05fd2b4f3823` |
 | `fonts/NotoSans-Bold.ttf` | as above | 2.015 | as above | `1df075a380fc7cb898acf64c1f7b3b4dd780de3caa860178bf929de35817a913` |
 | `fonts/GoogleSansFlex.ttf` | [Google Fonts](https://github.com/google/fonts/tree/main/ofl/googlesansflex), variable font | 5.000 | SIL Open Font License 1.1 ([`fonts/OFL-GoogleSansFlex.txt`](fonts/OFL-GoogleSansFlex.txt)) | `a9ac770798857d5e8ac593ced42b22e40a7c08cec98319f92b0eccc2783a77ba` |
-| `fonts/InterVariable.ttf` | [rsms/inter](https://github.com/rsms/inter), release `v4.001`, variable font | 4.001 | SIL Open Font License 1.1 ([`fonts/OFL-Inter.txt`](fonts/OFL-Inter.txt)) | `4989b125924991b90d05b2d16e0e388c48f7d5bb8b30539bbf9c755278d0ccaf` |
-
-Astra Terrain uses Inter for all of its interface, as its design specifies.
 
 The chat demo registers Google Sans Flex for its interface and keeps system fonts available for fallback.
 

@@ -199,7 +199,7 @@ Astra does not take icons from Hesiod. See the `astra-clean-room` skill.
 
 ## Visual parity
 
-> Since 21 December 2026 the application in `apps/showcase` has a design of its own and is measured against that; see [Astra Terrain](#astra-terrain). This section records how the reference look was measured, which stays available as `Theme::reference_dark`. The commands below worked up to commit `6ea24b5`.
+> Since 21 December 2026 the application, Astra Terrain, has a design of its own and is measured against that; see [Astra Terrain](#astra-terrain). This section records how the reference look was measured, which stays available as `Theme::reference_dark`. The commands below worked up to commit `6ea24b5`.
 
 The replica in `apps/showcase` must look the same as Hesiod. "The same" is measured, not judged by eye, with `tools/parity`:
 
@@ -298,20 +298,4 @@ From the README screenshot of 2026-04 (1918 × 1031, dark theme):
 
 ### Astra Terrain
 
-`cargo run --release -p showcase -- --terrain` opens it. It does what the parts of Hesiod described above do, in a design of its own (`docs/astra-terrain/`), so the captures of Hesiod are no longer what it is measured against. It is an application, not a painted picture: everything in the window is an Astra widget bound to a document.
-
-- **Works.** Adding nodes from the library (search, double-click, drag) and from the add-node picker; connecting, moving, folding, deleting, copying, undo and redo, which include settings; links led through points; the details of every node kind, with search, a filter for changed settings, reset of one setting, backup, revert, reset, saving and a description; a preview of a node's outputs with a histogram; pinning; resolutions from 512 to 4096; a world with a size in kilometres and metres, in which slope limits can keep their angle; several graphs in one project, as tabs, with `Broadcast` and `Receive` between them; saving and opening projects; a welcome window with recent projects and seven examples, whose pictures are drawn from their terrain; the 3D viewer with orbit, zoom to the pointer, pan, normals, layers and light; the 2D map with pan, zoom, colours, hill shading and a value under the pointer; points and paths drawn over both, scattered objects as trees, bushes or rocks and bridges as bridges in 3D. Panels can be resized and hidden.
-- **Computation.** Runs on a worker thread, first at 128 and 256 pixels and then at full size. All 261 kinds compute (246 from Hesiod's list, and 15 of Astra's own: `ExportInstances` and `ExportWorld`, and under "World" `WorldSketch`, `RegionMap`, `RegionBlend`, `RegionMask`, `RiverNetwork`, `PlaceSites`, `FlattenSite`, `RoadNetwork`, `TownLayout`, `BiomeMap`, `BiomeMask`, `LayerWeights` and `ScatterObjects`) with their own settings, including clouds, paths, stamps, vectors, imports and exports. A test runs every kind and checks that each of its settings changes the result; the few exceptions are listed in the test with a reason (tag names, for example). The algorithms are Astra's own, and so are the defaults that no capture shows, so a terrain looks similar to Hesiod's, not the same.
-- **Files.** Imports read PNG pictures, and CSV for points and paths. Exports write when their Export button is pressed, which asks for a file if none is chosen, with *File > Run all export nodes*, or on every change if the node says so. Projects are Astra's own text format; Hesiod's project files cannot be opened.
-- **Differs from its design.** The example project, so names, values and pictures; the title bar on macOS keeps the system's buttons at the left. The design shows no terrain in the viewport.
-
-Measured at 1920 × 1080 against `docs/astra-terrain/main.png`, without the 3D view:
-
-```sh
-cargo run --release -p showcase -- --terrain --screenshot a.png --size 1920x1080 --scale 1 --window-buttons
-cargo run --release -p parity -- docs/astra-terrain/main.png a.png --exclude 252,108,1312,464
-```
-
-| Date | Within ±2 | Within ±24 | Main remaining differences |
-|---|---|---|---|
-| 2026-12-21 | 89.65% | 93.84% | The example project, its pictures among them; glyph antialiasing |
+[Astra Terrain](https://github.com/astra-3d/astra-terrain), in a repository of its own since 22 December 2026, does what the parts of Hesiod described above do, in a design of its own, so the captures of Hesiod are no longer what it is measured against. What works, and its parity with its design, is in its `docs/status.md`.
