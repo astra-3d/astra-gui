@@ -84,7 +84,7 @@ The bottom panel edits a live terrain graph. The last Contour map node drives th
 
 ![Astra Terrain: node library, 3D viewport, node graph and details](docs/images/astra-terrain.png)
 
-A working node editor for landscapes, modelled on what Hesiod does and built only from Astra's public API: 260 node kinds that all compute, several graphs in a project, undo, imports and exports, background evaluation, and a 3D and a 2D viewer. The terrain algorithms are Astra's own. Its [design](docs/astra-terrain/) uses the **editor look**, `Theme::editor_dark`, which any Astra application can choose. What works is listed in the [reference document](docs/hesiod-gui-reference.md#astra-terrain).
+A working node editor for landscapes, modelled on what Hesiod does and built only from Astra's public API: 261 node kinds that all compute, several graphs in a project, undo, imports and exports, background evaluation, and a 3D and a 2D viewer. The terrain algorithms are Astra's own. Its [design](docs/astra-terrain/) uses the **editor look**, `Theme::editor_dark`, which any Astra application can choose. What works is listed in the [reference document](docs/hesiod-gui-reference.md#astra-terrain).
 
 | In its graph | Input |
 |---|---|
