@@ -196,6 +196,7 @@ Each milestone ends with the showcase demonstrating what it added and with its b
 | 2026-12-22 | Rivers bend less the steeper the ground is, and are at least 2.2 samples wide. | Bends moved them out of their valleys, so they cut through the hills beside them: in the open world a corner of a river moved to ground 14 m higher or lower on average, now 3 m. The bed of narrower ones went up and down between the samples. Saved worlds get slightly different rivers. |
 | 2026-12-22 | A covered window tries to draw twice a second, not continuously. | A frame that could not be drawn was asked for again at once, which kept a processor busy while nobody saw the window. |
 | 2026-12-22 | A hollow that a river passes fills up to a plain 0.02 of the height range below its rim, and no lake lies where its river falls down a cliff. | Rivers cut the rim of a hollow down to its bottom. In the open world that made chasms of up to 143 m, now 41 m at 1024 samples, and raises 0.6% of the map. A lake under a cliff had spikes of water above it. Hollows with water in them stay as they are. |
+| 2026-12-22 | `FlattenSite` goes down to the shore in a slope. | It levelled the ground up to the water and stopped there, which left a wall between two samples that looked like the teeth of a comb. Widening the walls of the rivers instead was tried and dropped: it did not touch these, and left small bumps elsewhere. |
 
 ## Open items
 
