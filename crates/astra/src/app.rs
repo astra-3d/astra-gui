@@ -185,6 +185,7 @@ fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport,
         pointer_held: false,
         chrome: None,
         started: Instant::now(),
+        retry: None,
     };
     astra_platform::run(&mut runner)?;
     match runner.error {
@@ -417,6 +418,8 @@ struct Runner<C> {
     /// Physical pixels per logical pixel, including the user's UI scale.
     scale: f32,
     started: Instant,
+    /// When to try again to draw, after a frame that had nothing to draw into.
+    retry: Option<Duration>,
     /// The caret area last given to the input method, in physical pixels; `None` while
     /// input methods are off.
     ime: Option<Rect>,
@@ -483,8 +486,14 @@ impl<C: Content> Runner<C> {
             return Ok(());
         };
         let frame = match state.surface.acquire(&state.gpu) {
-            Ok(Some(frame)) => frame,
-            Ok(None) => return Ok(()),
+            Ok(Some(frame)) => {
+                self.retry = None;
+                frame
+            }
+            Ok(None) => {
+                self.retry = Some(self.started.elapsed() + RETRY);
+                return Ok(());
+            }
             Err(RenderError::SurfaceLost) => {
                 let (width, height) = state.window.physical_size();
                 state.surface = state
@@ -651,7 +660,12 @@ impl<C: Content> Application for Runner<C> {
         // Draw if a timer has run out; otherwise sleep until the next one does, or until
         // the next event. A timer already due is delivered by the frame requested here.
         let now = self.started.elapsed();
-        if self.content.tick(now)
+        // A covered window has nothing to draw into, and what it wants to draw stays
+        // undrawn. Asking again at once would keep a processor busy for nothing.
+        let mut pause = self.retry.filter(|&at| now < at);
+        if !self.content.tick(now) {
+            pause = None;
+        } else if pause.is_none()
             && let Some(state) = &self.state
         {
             state.window.request_redraw();
@@ -668,6 +682,9 @@ impl<C: Content> Application for Runner<C> {
             .content
             .next_wake()
             .filter(|&at| at > now)
+            .into_iter()
+            .chain(pause)
+            .min()
             .map(|at| self.started + at);
         platform.wake_at(wake);
     }
@@ -697,6 +714,12 @@ impl<C: Content> Application for Runner<C> {
                     } else if let Some(state) = &self.state {
                         state.window.request_redraw();
                     }
+                }
+            }
+            WindowEvent::Occluded(false) => {
+                self.retry = None;
+                if let Some(state) = &self.state {
+                    state.window.request_redraw();
                 }
             }
             WindowEvent::AccessTreeRequested => self.update_access(platform),
@@ -776,6 +799,10 @@ impl<C: Content> Application for Runner<C> {
 
 /// How far inside a frameless window's edges it can be resized, in logical pixels.
 const RESIZE_BORDER: f32 = 5.0;
+
+/// How long to wait before drawing again when the window is covered. It draws at once when
+/// the system says that it is visible again.
+const RETRY: Duration = Duration::from_millis(500);
 
 /// The edge or corner of a window of `size` that `p` is within `border` of. Corners reach
 /// further along the edges, since they are hard to hit otherwise.
