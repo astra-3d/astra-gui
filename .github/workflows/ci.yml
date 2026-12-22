@@ -45,9 +45,9 @@ jobs:
       ASTRA_REQUIRE_GPU: ${{ matrix.require_gpu }}
     steps:
       - uses: actions/checkout@v4
-      - name: Install software Vulkan driver
+      - name: Install fontconfig and a software Vulkan driver
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers xvfb xauth
+        run: sudo apt-get update && sudo apt-get install -y pkg-config libfontconfig1-dev mesa-vulkan-drivers xvfb xauth
       - name: Install toolchain
         run: rustup toolchain install stable --profile minimal --component clippy
       - uses: Swatinem/rust-cache@v2

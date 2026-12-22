@@ -98,7 +98,7 @@ The bottom panel edits a live terrain graph. The last Contour map node drives th
 
 ## Build and run
 
-Requires a stable Rust toolchain; `rust-toolchain.toml` selects it.
+Requires a stable Rust toolchain; `rust-toolchain.toml` selects it. On Linux it also needs `pkg-config` and the development files of fontconfig (`libfontconfig1-dev` on Debian and Ubuntu).
 
 ```sh
 cargo run --release -p showcase                         # open the studio in the default theme
