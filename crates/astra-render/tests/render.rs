@@ -12,7 +12,9 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 
 use astra_core::{Color, CornerRadii, Rect, Vec2};
-use astra_render::{Border, BoxShadow, DisplayList, GpuContext, GpuLayer, Image, Renderer, wgpu};
+use astra_render::{
+    Border, BoxShadow, DisplayList, GpuContext, GpuLayer, Image, RenderTarget, Renderer, wgpu,
+};
 
 const BG: Color = Color::from_hex(0x191919);
 const FILL: Color = Color::from_hex(0x5E81AC);
@@ -410,4 +412,69 @@ fn a_bitmap_layer_is_scaled_smoothly_and_uploaded_once() {
     let [r, _, b, _] = image.pixel(30, 10);
     assert!(r > 100 && b > 100, "blended in the middle: {r} {b}");
     assert_eq!(image.pixel(5, 10), [0x19, 0x19, 0x19, 255]);
+}
+
+#[test]
+fn drawing_over_a_picture_keeps_it() {
+    let Some(gpu) = gpu() else { return };
+    let mut gpu = gpu.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let Gpu { context, renderer } = &mut *gpu;
+    let device = &context.device;
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("picture"),
+        size: wgpu::Extent3d {
+            width: 64,
+            height: 8,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba8Unorm,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = texture.create_view(&Default::default());
+    let target = RenderTarget {
+        view: &view,
+        width: 64,
+        height: 8,
+    };
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("picture"),
+        size: 256 * 8,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut list = DisplayList::new();
+    list.fill_rect(Rect::from_xywh(0., 0., 32., 8.), BORDER);
+    // Each has its own submission, as both write the same buffers.
+    let mut encoder = device.create_command_encoder(&Default::default());
+    renderer.render(context, &mut encoder, target, &DisplayList::new(), 1., FILL);
+    context.queue.submit([encoder.finish()]);
+    let mut encoder = device.create_command_encoder(&Default::default());
+    renderer.render_over(context, &mut encoder, target, &list, 1.);
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(256),
+                rows_per_image: None,
+            },
+        },
+        texture.size(),
+    );
+    context.queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |result| result.expect("readable"));
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("the GPU finishes");
+    let bytes = slice.get_mapped_range().expect("mapped");
+    let pixel = |x: usize| [0, 1, 2, 3].map(|i| bytes[x * 4 + i]);
+    assert_close(pixel(10), BORDER, 1, "what is drawn over it");
+    assert_close(pixel(50), FILL, 1, "the picture beside it");
 }

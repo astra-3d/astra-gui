@@ -206,6 +206,35 @@ impl Renderer {
         scale: f32,
         clear: Color,
     ) -> RenderStats {
+        // The target is a non-sRGB format, so the clear value is written as given: an
+        // sRGB-encoded colour, premultiplied.
+        let [r, g, b, a] = clear.premultiplied().map(f64::from);
+        let load = wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a });
+        self.draw(gpu, encoder, target, list, scale, load)
+    }
+
+    /// Draws `list` like [`render`](Self::render), but over what `target` already shows. For
+    /// an application that draws its own picture and wants an interface on top of it.
+    pub fn render_over(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: RenderTarget<'_>,
+        list: &DisplayList,
+        scale: f32,
+    ) -> RenderStats {
+        self.draw(gpu, encoder, target, list, scale, wgpu::LoadOp::Load)
+    }
+
+    fn draw(
+        &mut self,
+        gpu: &GpuContext,
+        encoder: &mut wgpu::CommandEncoder,
+        target: RenderTarget<'_>,
+        list: &DisplayList,
+        scale: f32,
+        load: wgpu::LoadOp<wgpu::Color>,
+    ) -> RenderStats {
         let target_size = Size::new(target.width as f32, target.height as f32);
         let mut stats = prepare(
             list,
@@ -246,9 +275,6 @@ impl Renderer {
         gpu.queue
             .write_buffer(&self.globals, 0, bytemuck::cast_slice(&globals));
 
-        // The target is a non-sRGB format, so the clear value is written as given: an
-        // sRGB-encoded colour, premultiplied.
-        let [r, g, b, a] = clear.premultiplied();
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("astra shapes"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -256,12 +282,7 @@ impl Renderer {
                 depth_slice: None,
                 resolve_target: None,
                 ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color {
-                        r: f64::from(r),
-                        g: f64::from(g),
-                        b: f64::from(b),
-                        a: f64::from(a),
-                    }),
+                    load,
                     store: wgpu::StoreOp::Store,
                 },
             })],
