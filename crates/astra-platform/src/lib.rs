@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 
 use astra_core::{
     CursorIcon, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect, ScrollDelta, Size,
-    WindowAction, WindowChrome,
+    WindowAction, WindowChrome, WindowPlace,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -213,14 +213,38 @@ impl Platform<'_> {
     ///
     /// Fails if the OS refuses to create the window.
     pub fn create_window(&self, options: &WindowOptions) -> Result<Window, PlatformError> {
+        self.create_window_at(options, None)
+    }
+
+    /// Like [`create_window`](Self::create_window), but where another window was, instead of
+    /// where the system wants it. A place that is on no screen is only used for its size.
+    ///
+    /// # Errors
+    ///
+    /// Fails if the OS refuses to create the window.
+    pub fn create_window_at(
+        &self,
+        options: &WindowOptions,
+        place: Option<WindowPlace>,
+    ) -> Result<Window, PlatformError> {
         let mut attributes = winit::window::Window::default_attributes()
             .with_title(options.title.clone())
-            .with_inner_size(logical(options.size))
+            .with_inner_size(logical(place.map_or(options.size, |p| p.size)))
             .with_resizable(options.resizable)
             // Assistive technology has to be connected before the window shows.
             .with_visible(false);
         if let Some(min) = options.min_size {
             attributes = attributes.with_min_inner_size(logical(min));
+        }
+        if let Some(place) = place {
+            if let Some([x, y]) = place.corner.filter(|c| self.is_on_a_screen(*c)) {
+                attributes = attributes.with_position(winit::dpi::PhysicalPosition::new(x, y));
+            }
+            attributes = attributes.with_maximized(place.maximized && !place.fullscreen);
+            if place.fullscreen {
+                let screen = winit::window::Fullscreen::Borderless(None);
+                attributes = attributes.with_fullscreen(Some(screen));
+            }
         }
         if options.custom_title_bar {
             attributes = without_title_bar(attributes);
@@ -246,6 +270,20 @@ impl Platform<'_> {
         Ok(Window {
             inner: window,
             custom_title_bar: options.custom_title_bar,
+        })
+    }
+
+    /// Whether something at a corner could be seen and taken hold of. Screens can be
+    /// unplugged between two runs.
+    fn is_on_a_screen(&self, [x, y]: [i32; 2]) -> bool {
+        self.event_loop.available_monitors().any(|m| {
+            let (at, size) = (m.position(), m.size());
+            // Maximised windows begin a little outside.
+            let inside = |v: i32, from: i32, long: u32| {
+                i64::from(v) >= i64::from(from) - 32
+                    && i64::from(v) < i64::from(from) + i64::from(long) - 32
+            };
+            inside(x, at.x, size.width) && inside(y, at.y, size.height)
         })
     }
 
@@ -440,6 +478,21 @@ impl Window {
         }
         chrome.draws_buttons &= !fullscreen;
         chrome
+    }
+
+    /// Where the window is now.
+    #[must_use]
+    pub fn place(&self) -> WindowPlace {
+        let size = self.inner.inner_size();
+        let scale = self.inner.scale_factor();
+        let size = size.to_logical::<f32>(scale);
+        WindowPlace {
+            corner: self.inner.outer_position().ok().map(|p| [p.x, p.y]),
+            size: Size::new(size.width, size.height),
+            maximized: self.inner.is_resizable() && self.inner.is_maximized(),
+            fullscreen: self.inner.fullscreen().is_some(),
+            focused: self.inner.has_focus(),
+        }
     }
 
     /// Does what the interface asked. [`WindowAction::Close`] is the application's to

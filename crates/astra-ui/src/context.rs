@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use astra_core::{CursorIcon, Modifiers, Rect, WindowAction, WindowChrome};
+use astra_core::{CursorIcon, Modifiers, Rect, WindowAction, WindowChrome, WindowPlace};
 use astra_layout::SizeHint;
 use astra_render::DisplayList;
 use astra_style::Styles;
@@ -335,6 +335,12 @@ impl EventCx<'_> {
     #[must_use]
     pub fn pointer(&self) -> Option<astra_core::Point> {
         self.ui.pointer
+    }
+
+    /// Where the window is now, and whether it has the keyboard. `None` without a window.
+    #[must_use]
+    pub fn window_place(&self) -> Option<WindowPlace> {
+        (self.ui.window_place)()
     }
 
     /// Ask the host to choose a path. Returns None on cancellation.

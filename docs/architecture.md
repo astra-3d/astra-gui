@@ -215,7 +215,8 @@ A window created with `custom_title_bar` is filled by its content, and the appli
 Information flows both ways as plain data from `astra-core`, so widgets never see the platform:
 
 - `WindowChrome` says how much room the system's buttons take, how tall the bar should be, whether the interface has to draw the buttons, and whether the window is maximised. The runner reads it from the window after a resize and gives it to the `Ui`, where it is a signal that title bars follow.
-- `WindowAction` is what a widget asks for: drag, resize, maximise, minimise, close, window menu. The runner collects the requests after each input event and passes them to the window. Dragging and resizing are performed by the operating system, so snapping keeps working.
+- `WindowPlace` says where the window is and whether it has the keyboard (`EventCx::window_place`). With `run_ui_at` another window opens there, also in another process.
+- `WindowAction` is what a widget asks for: drag, resize, maximise, minimise, close, window menu. The runner collects the requests after each input event and each frame and passes them to the window. Dragging and resizing are performed by the operating system, so snapping keeps working.
 
 ## Threading
 

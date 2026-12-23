@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use astra_core::{
     AccessRequest, AccessTree, Color, CursorIcon, Point, PointerButton, Rect, ResizeEdge,
-    ScrollDelta, Size, WindowAction, WindowChrome,
+    ScrollDelta, Size, WindowAction, WindowChrome, WindowPlace,
 };
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, GpuRequest, RenderError, Renderer, WindowSurface};
@@ -134,6 +134,7 @@ where
 {
     run_content(
         options,
+        None,
         PaintFn {
             paint,
             list: DisplayList::new(),
@@ -162,10 +163,30 @@ where
     Fonts: FnOnce() -> FontSystem + Send + 'static,
     Root: FnOnce() -> Element + 'static,
 {
+    run_ui_at(options, None, fonts, root)
+}
+
+/// Like [`run_ui`], but the window opens where another one was, also one of another process.
+/// `EventCx::window_place` tells that place.
+///
+/// # Errors
+///
+/// Fails if the window or the GPU cannot be set up, or the GPU fails while running.
+pub fn run_ui_at<Fonts, Root>(
+    options: AppOptions,
+    place: Option<WindowPlace>,
+    fonts: Fonts,
+    root: Root,
+) -> Result<RunReport, AppError>
+where
+    Fonts: FnOnce() -> FontSystem + Send + 'static,
+    Root: FnOnce() -> Element + 'static,
+{
     let loading = std::thread::spawn(fonts);
     let theme = options.theme.clone();
     run_content(
         options,
+        place,
         UiContent::Starting {
             loading: Some(loading),
             root: Some(Box::new(root)),
@@ -174,9 +195,14 @@ where
     )
 }
 
-fn run_content<C: Content>(options: AppOptions, content: C) -> Result<RunReport, AppError> {
+fn run_content<C: Content>(
+    options: AppOptions,
+    place: Option<WindowPlace>,
+    content: C,
+) -> Result<RunReport, AppError> {
     let mut runner = Runner {
         options,
+        place,
         content,
         state: None,
         report: RunReport::default(),
@@ -325,6 +351,8 @@ impl UiContent {
 
 impl Content for UiContent {
     fn attach_window(&mut self, window: &Window) {
+        let own = window.clone();
+        self.ui().set_window_place(move || own.place());
         let parent = window.clone();
         self.ui()
             .set_file_picker(move |request| parent.pick_path(request));
@@ -414,6 +442,8 @@ struct State {
 
 struct Runner<C> {
     options: AppOptions,
+    /// Where another window was that this one stands in for.
+    place: Option<WindowPlace>,
     content: C,
     state: Option<State>,
     report: RunReport,
@@ -452,7 +482,7 @@ impl<C: Content> Runner<C> {
 
     fn open(&mut self, platform: &Platform<'_>) -> Result<(), AppError> {
         self.reached("event loop");
-        let window = platform.create_window(&self.options.window)?;
+        let window = platform.create_window_at(&self.options.window, self.place)?;
         self.reached("window");
         let (width, height) = window.physical_size();
         let (gpu, surface) =
@@ -712,6 +742,8 @@ impl<C: Content> Application for Runner<C> {
                     return;
                 }
                 self.update_access(platform);
+                // Timers and animations are delivered by frames, and can ask for something too.
+                self.perform_window_actions(platform);
                 if let Some(limit) = self.options.exit_after_frames {
                     if self.report.frames >= limit {
                         platform.exit();

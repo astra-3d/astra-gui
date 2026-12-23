@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use astra_core::{
     CursorIcon, FileDialogRequest, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Role,
-    Size, WindowAction, WindowChrome,
+    Size, WindowAction, WindowChrome, WindowPlace,
 };
 use astra_layout::SizeHint;
 use astra_reactive::{Scope, Signal, Tracker, signal};
@@ -154,6 +154,7 @@ pub struct Ui {
     /// The last press: when, where, which button and how many in the series.
     last_click: Option<(Duration, Point, PointerButton, u8)>,
     pub(crate) file_picker: FilePicker,
+    pub(crate) window_place: Box<dyn Fn() -> Option<WindowPlace>>,
     pub(crate) clipboard: Box<dyn crate::Clipboard>,
     /// The focused widget's caret area while it takes text input, for the input method.
     pub(crate) text_input: Option<(WidgetId, Rect)>,
@@ -209,6 +210,7 @@ impl Ui {
             next_timer_id: 0,
             last_click: None,
             file_picker: Box::new(|_| None),
+            window_place: Box::new(|| None),
             clipboard: Box::new(crate::MemoryClipboard::default()),
             text_input: None,
             cursor: CursorIcon::Default,
@@ -537,6 +539,11 @@ impl Ui {
         };
         self.last_click = Some((now, position, button, clicks));
         clicks
+    }
+
+    /// Tells the tree where its window is, whenever a widget asks. For the runner.
+    pub fn set_window_place(&mut self, place: impl Fn() -> WindowPlace + 'static) {
+        self.window_place = Box::new(move || Some(place()));
     }
 
     /// Supply the path chooser for this tree. The window runner installs a native

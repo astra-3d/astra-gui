@@ -1,7 +1,7 @@
 //! What a window tells the interface about its frame, and what the interface can ask of
 //! it. Plain data, shared by the platform layer and the UI layer.
 
-use crate::Point;
+use crate::{Point, Size};
 
 /// The state of a window's frame, for an interface that draws its own title bar.
 ///
@@ -21,6 +21,22 @@ pub struct WindowChrome {
     pub maximized: bool,
     /// The window covers its whole screen.
     pub fullscreen: bool,
+}
+
+/// Where a window is, so that another one can open in its place.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct WindowPlace {
+    /// The outer top-left corner on the desktop, in physical pixels. `None` where the
+    /// system does not tell, as on Wayland.
+    pub corner: Option<[i32; 2]>,
+    /// The inner size in logical pixels.
+    pub size: Size,
+    /// The window fills its screen's work area.
+    pub maximized: bool,
+    /// The window covers its whole screen.
+    pub fullscreen: bool,
+    /// The window has the keyboard.
+    pub focused: bool,
 }
 
 /// A side or corner by which a window can be resized.
