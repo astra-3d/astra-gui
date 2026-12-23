@@ -28,6 +28,7 @@ The **Properties** tab uses a generated property panel. Click **Load palette** t
 | PointEditor | Click to add an attractor or drag to move one. Space cycles through the points. Insert adds one at the centre. Delete or right-click removes one. |
 | ArrayEditor | Choose the brush opacity and drag to paint. Right-drag to erase. Arrows select a cell, Space paints and Delete erases. Escape cancels the whole stroke. |
 | GradientEditor | Click the ramp to add a stop. Drag a stop to move it or double-click to edit its colour. Up and Down select a stop, Left and Right move it. Keys 1–6 apply presets. |
+| ColorPopup | Opens beside its control and applies changes at once. Drag in the field and on the strips, type HEX, RGB or HSV values, or choose a swatch. Press the left half of the comparison to go back. Escape restores the first colour; Enter or a press outside keeps the new one. |
 | ColorPicker | Drag in the colour field or on the hue and opacity strips. Space switches between them for arrow-key adjustment. Click the HEX value or press Enter to type a colour. Copy and paste support HEX. |
 | CurveEditor | Click to add a point and drag to move it. Space selects the next point, arrows move it and Enter toggles linear or smooth interpolation. |
 | NumberField | Type a number with a decimal point or comma. Enter commits, Escape cancels. Leaving the field commits valid input and discards invalid text. |

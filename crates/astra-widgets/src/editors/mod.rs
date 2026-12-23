@@ -4,9 +4,11 @@ mod spatial;
 pub use array::ArrayEditor;
 pub use spatial::{PointEditor, VectorEditor, XYPad};
 mod color;
+mod color_popup;
 mod curve;
 mod gradient;
 pub use color::ColorPicker;
+pub use color_popup::ColorPopup;
 pub use curve::{Curve, CurveEditor};
 pub use gradient::{GRADIENT_PRESETS, Gradient, GradientEditor, GradientPreset};
 

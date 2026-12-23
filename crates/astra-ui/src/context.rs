@@ -416,6 +416,16 @@ impl EventCx<'_> {
         self.ui.layers().contains(&layer) && !self.ui.pending_close.contains(&layer)
     }
 
+    /// Whether a popup or dialog has opened above the layer that this widget is in.
+    #[must_use]
+    pub fn is_covered(&self) -> bool {
+        let own = self.ui.layer_of(self.id);
+        let mut above = self.ui.layers().iter().rev();
+        above
+            .find(|&&l| Some(l) == own || self.is_layer_open(l))
+            .is_some_and(|&l| Some(l) != own)
+    }
+
     /// The window's size in logical pixels.
     #[must_use]
     pub fn window_size(&self) -> astra_core::Size {

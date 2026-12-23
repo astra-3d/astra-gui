@@ -6,6 +6,7 @@ use crate::{Dialog, common::interaction};
 use astra_core::{CursorIcon, Key, NamedKey, PointerButton};
 use astra_layout::{Extent, SizeHint};
 use astra_reactive::Signal;
+use astra_render::DisplayList;
 use astra_ui::{Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget};
 
 #[derive(Clone, Copy, Debug)]
@@ -32,7 +33,7 @@ impl Target {
         }
     }
 }
-fn hex(color: Color) -> String {
+pub(super) fn hex(color: Color) -> String {
     let [r, g, b, a] = color.to_rgba8();
     if a == 255 {
         format!("#{r:02X}{g:02X}{b:02X}")
@@ -40,14 +41,14 @@ fn hex(color: Color) -> String {
         format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
     }
 }
-#[derive(Clone, Copy, Debug, Default)]
-struct Hsv {
-    h: f32,
-    s: f32,
-    v: f32,
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Hsv {
+    pub h: f32,
+    pub s: f32,
+    pub v: f32,
 }
 impl Hsv {
-    fn sync(&mut self, c: Color) {
+    pub fn sync(&mut self, c: Color) {
         let (r, g, b) = (c.r.clamp(0., 1.), c.g.clamp(0., 1.), c.b.clamp(0., 1.));
         let max = r.max(g).max(b);
         let d = max - r.min(g).min(b);
@@ -67,14 +68,43 @@ impl Hsv {
             self.h = h.rem_euclid(6.) / 6.;
         }
     }
-    fn hue(h: f32) -> Color {
+    pub fn hue(h: f32) -> Color {
         Color::from_hsl(h * 360., 1., 0.5)
     }
-    fn rgb(self, alpha: f32) -> Color {
+    pub fn rgb(self, alpha: f32) -> Color {
         Color::BLACK
             .mix(Color::WHITE.mix(Self::hue(self.h), self.s), self.v)
             .with_alpha(alpha)
     }
+}
+/// Saturation to the right and brightness upwards.
+pub(super) fn draw_plane(list: &mut DisplayList, r: Rect, hsv: Hsv, radius: f32) {
+    list.push_rounded_clip(r, radius);
+    list.horizontal_gradient(r, Color::WHITE, Hsv::hue(hsv.h));
+    list.vertical_gradient(r, Color::TRANSPARENT, Color::BLACK);
+    list.pop_clip();
+}
+pub(super) fn draw_hue(list: &mut DisplayList, r: Rect, radius: f32) {
+    list.push_rounded_clip(r, radius);
+    for i in 0..6 {
+        let [a, b] = [i, i + 1].map(|i| i as f32 / 6.);
+        let [left, right] = [a, b].map(|t| r.x() + r.width() * t);
+        let span = Rect::new(left, r.y(), right, r.max.y);
+        list.horizontal_gradient(span, Hsv::hue(a), Hsv::hue(b));
+    }
+    list.pop_clip();
+}
+pub(super) fn draw_alpha(
+    list: &mut DisplayList,
+    r: Rect,
+    color: Color,
+    radius: f32,
+    s: &EditorStyle,
+) {
+    list.push_rounded_clip(r, radius);
+    checker(list, r, s);
+    list.horizontal_gradient(r, color.with_alpha(0.), color.with_alpha(1.));
+    list.pop_clip();
 }
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 enum Channel {
@@ -228,29 +258,9 @@ impl Widget for ColorPicker {
         let hsv = self.hsv;
         let list = cx.list();
         let plane = areas.plane;
-        list.push_rounded_clip(plane, s.radius);
-        list.horizontal_gradient(plane, Color::WHITE, Hsv::hue(hsv.h));
-        list.vertical_gradient(plane, Color::TRANSPARENT, Color::BLACK);
-        list.pop_clip();
-        let hue = areas.hue;
-        list.push_rounded_clip(hue, s.radius);
-        for i in 0..6 {
-            let a = i as f32 / 6.;
-            let b = (i + 1) as f32 / 6.;
-            let span = Rect::new(
-                hue.x() + hue.width() * a,
-                hue.y(),
-                hue.x() + hue.width() * b,
-                hue.max.y,
-            );
-            list.horizontal_gradient(span, Hsv::hue(a), Hsv::hue(b));
-        }
-        list.pop_clip();
-        let alpha = areas.alpha;
-        list.push_rounded_clip(alpha, s.radius);
-        checker(list, alpha, &s);
-        list.horizontal_gradient(alpha, c.with_alpha(0.), c.with_alpha(1.));
-        list.pop_clip();
+        draw_plane(list, plane, hsv, s.radius);
+        draw_hue(list, areas.hue, s.radius);
+        draw_alpha(list, areas.alpha, c, s.radius, &s);
         for (ch, x, y, color) in [
             (Channel::Plane, hsv.s, 1. - hsv.v, c.with_alpha(1.)),
             (Channel::Hue, hsv.h, 0.5, Hsv::hue(hsv.h)),

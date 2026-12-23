@@ -2196,6 +2196,95 @@ mod editors {
         assert_eq!(color.get(), Color::from_rgba8(92, 174, 237, 128));
     }
     #[test]
+    fn a_tooltip_stays_away_from_a_popup_that_opened_meanwhile() {
+        use astra_widgets::{ColorPopup, Tooltip};
+        let button = Button::with_context("Pick", |cx| {
+            ColorPopup::new("Ink", Color::BLACK).open(cx);
+        });
+        let mut u = gallery([Tooltip::new("Chooses").with(button)]);
+        let at = u.rect(child(&u, 0)).unwrap().center();
+        let tips = |u: &Ui| u.semantics().iter().any(|n| n.role == Role::ToolTip);
+        u.handle_input(InputEvent::PointerMove(at));
+        u.frame(Duration::from_secs(5));
+        assert!(tips(&u));
+        u.handle_input(InputEvent::PointerMove(Point::new(at.x + 1., at.y)));
+        for pressed in [true, false] {
+            let button = PointerButton::Primary;
+            u.handle_input(InputEvent::PointerButton { button, pressed });
+        }
+        u.frame(Duration::from_secs(6));
+        u.frame(Duration::from_secs(12));
+        assert!(!u.layers().is_empty() && !tips(&u));
+    }
+    #[test]
+    fn a_colour_popup_tells_every_change_and_escape_brings_the_first_one_back() {
+        use astra_widgets::ColorPopup;
+        let first = Color::from_hex(0x9E4533);
+        let (now, rests, done) = (signal(first), signal(0), signal(None));
+        let mut u = gallery([Button::with_context("Pick", move |cx| {
+            ColorPopup::new("Ink", now.get_untracked())
+                .opaque()
+                .swatches("Used", vec![Color::from_hex(0x204060)])
+                .on_change(move |c| now.set(c))
+                .on_rest(move |_| rests.update(|n| *n += 1))
+                .on_done(move |c| done.set(Some(c)))
+                .open(cx);
+        })
+        .into()]);
+        u.set_size(Size::new(600., 500.));
+        u.set_focus(Some(child(&u, 0)));
+        let open = |u: &mut Ui| {
+            key(u, NamedKey::Enter);
+            u.frame(Duration::ZERO);
+            u.frame(Duration::ZERO);
+        };
+        let rect = |u: &Ui, name: &str| {
+            let tree = u.access_tree();
+            let found = tree.nodes.iter().find(|n| n.label.as_deref() == Some(name));
+            found.unwrap_or_else(|| panic!("no {name}")).clone()
+        };
+        let click = |u: &mut Ui, p: Point| {
+            u.handle_input(InputEvent::PointerMove(p));
+            for pressed in [true, false] {
+                let button = PointerButton::Primary;
+                u.handle_input(InputEvent::PointerButton { button, pressed });
+            }
+            u.frame(Duration::ZERO);
+            u.frame(Duration::ZERO);
+        };
+        open(&mut u);
+        // Opening it rounds nothing, although its numbers are whole.
+        assert_eq!(now.get(), first);
+        assert!(rect(&u, "R").value.unwrap().starts_with("158"));
+        let swatch = rect(&u, "#204060").rect.center();
+        click(&mut u, swatch);
+        assert_eq!(now.get().to_rgba8(), [0x20, 0x40, 0x60, 255]);
+        assert_eq!(rect(&u, "Hex").value.as_deref(), Some("#204060"));
+        let hsv = rect(&u, "HSV").rect.center();
+        click(&mut u, hsv);
+        assert!(rect(&u, "H").value.unwrap().starts_with("210"));
+        assert!(rests.get() >= 1 && done.get().is_none());
+        key(&mut u, NamedKey::Escape);
+        assert!(u.layers().is_empty() && done.get().is_none());
+        assert_eq!(now.get(), first);
+        // Typed values, and a press outside keeps them.
+        open(&mut u);
+        let hex = rect(&u, "Hex").rect.center();
+        click(&mut u, hex);
+        command(&mut u, "a");
+        for letter in ["#", "1", "2", "3", "4", "5", "6"] {
+            type_number(&mut u, letter);
+            u.frame(Duration::ZERO);
+        }
+        assert_eq!(now.get().to_rgba8(), [0x12, 0x34, 0x56, 255]);
+        click(&mut u, Point::new(590., 490.));
+        assert!(u.layers().is_empty());
+        assert_eq!(
+            done.get().map(Color::to_rgba8),
+            Some([0x12, 0x34, 0x56, 255])
+        );
+    }
+    #[test]
     fn gradient_edits_are_shared_ordered_and_cancellable() {
         let gradient = signal(Gradient::default());
         let index = signal(1);
@@ -2242,7 +2331,7 @@ mod editors {
         assert_eq!(gradient.get(), Gradient::default());
     }
     #[test]
-    fn stop_dialog_only_commits_on_accept() {
+    fn choosing_a_stop_colour_only_commits_on_accept() {
         let gradient = signal(Gradient::default());
         let mut u = gallery([GradientEditor::new("Ramp", gradient).into()]);
         let editor = child(&u, 0);
@@ -2250,25 +2339,20 @@ mod editors {
         for accept in [false, true] {
             key(&mut u, NamedKey::Enter);
             u.frame(Duration::ZERO);
-            let picker = u
-                .semantics()
-                .into_iter()
-                .find(|n| n.label.as_deref() == Some("Color"))
-                .unwrap()
-                .rect;
-            click(&mut u, picker.center());
+            u.frame(Duration::ZERO);
+            let popup = u.semantics().into_iter();
+            let mut popup = popup.filter(|n| n.label.as_deref() == Some("Stop color"));
+            assert!(popup.next().is_some());
+            // The field for saturation has the focus.
+            key(&mut u, NamedKey::ArrowRight);
+            key(&mut u, NamedKey::ArrowDown);
             assert_eq!(gradient.get(), Gradient::default());
-            if accept {
-                let ok = u
-                    .semantics()
-                    .into_iter()
-                    .find(|n| n.label.as_deref() == Some("OK"))
-                    .unwrap()
-                    .rect;
-                click(&mut u, ok.center());
+            let end = if accept {
+                NamedKey::Enter
             } else {
-                key(&mut u, NamedKey::Escape);
-            }
+                NamedKey::Escape
+            };
+            key(&mut u, end);
             u.frame(Duration::ZERO);
             assert!(u.layers().is_empty());
             assert_eq!(u.focus(), Some(editor));

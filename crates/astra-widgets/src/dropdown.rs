@@ -386,7 +386,7 @@ impl Drop for Layer {
     }
 }
 
-fn panel(list: &mut DisplayList, r: Rect, s: &DropdownStyle) {
+pub(crate) fn panel(list: &mut DisplayList, r: Rect, s: &DropdownStyle) {
     let p = &s.popup;
     list.box_shadow(
         r,

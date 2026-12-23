@@ -162,7 +162,7 @@ The dialog layer owns a scope for temporary values. Text and choice dialogs comm
 
 `LinkedSliders` mounts an effect with the group. Locking uses the first row as the initial value. Subsequent changes propagate from the first changed row in display order. Removing the group disposes the effect. `RangeBar` binds to a single `Signal<(f64, f64)>` so dragging the whole interval publishes both endpoints together.
 
-`GradientEditor` edits a `Signal<Gradient>`. Pass a shared `Signal<usize>` to its `selection` builder and to `ColorPicker::for_stop` to edit a stop directly. A standalone picker accepts a `Signal<Color>`. The picker preserves the last hue on the grey axis. The colour dialog keeps a local draft until confirmation.
+`GradientEditor` edits a `Signal<Gradient>`. Pass a shared `Signal<usize>` to its `selection` builder and to `ColorPicker::for_stop` to edit a stop directly. A standalone picker accepts a `Signal<Color>`. The picker preserves the last hue on the grey axis. `ColorPopup` is the chooser for a single colour field: it reports every change, the end of each drag for undo, and the colour it closes with. `Dialog::color` opens it and only reports the last.
 
 Gradient stops and curve points span the unit interval with strictly increasing positions. The endpoint positions are fixed. Adding a gradient stop samples the existing ramp. The GPU interpolates straight sRGB and alpha over the original rectangle before premultiplication and clipping. `Curve::sample` supports linear and cubic Hermite interpolation. The editor uses the same tangents to draw cubic Bézier segments, limiting each slope to the smaller adjacent magnitude and flattening extrema.
 

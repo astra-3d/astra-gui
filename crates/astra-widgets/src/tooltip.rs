@@ -81,6 +81,8 @@ impl Widget for Tooltip {
                 let text = self.text.get_untracked();
                 if let Some(pointer) = cx.pointer()
                     && !cx.is_pointer_captured()
+                    // A press that opened a menu may not have come by here.
+                    && !cx.is_covered()
                     && !text.is_empty()
                 {
                     let card = Rc::new(TipCard {

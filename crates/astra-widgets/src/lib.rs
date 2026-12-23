@@ -26,7 +26,7 @@
 //!   [CodeBlock] and [MessageList].
 //! - [Splitter], [Tabs], [MenuBar], [Dropdown], [Menu], [ContextMenu], [ToolRail], [StatusBar],
 //!   [Toast], [Spinner], [ProgressBar], [SplashScreen], [Dialog], [SettingsDialog], [SettingsGroup] and [SearchPalette].
-//! - [ColorPicker], [GradientEditor] with [GRADIENT_PRESETS], and [CurveEditor].
+//! - [ColorPicker], [ColorPopup], [GradientEditor] with [GRADIENT_PRESETS], and [CurveEditor].
 //! - [PropertyPanel] generates controls from [Property] descriptors, including [FilePathField].
 //! - [PointEditor], [XYPad], [VectorEditor] and [ArrayEditor].
 //! - Drawing: [`Icon`], and [`Painter`] for custom drawing.
@@ -93,8 +93,8 @@ pub use drawer::{Drawer, Side};
 pub use dropdown::{Dropdown, MenuEntry, find_text, mark_found};
 pub use dynamic::Dynamic;
 pub use editors::{
-    ArrayEditor, ColorPicker, Curve, CurveEditor, GRADIENT_PRESETS, Gradient, GradientEditor,
-    GradientPreset, PointEditor, VectorEditor, XYPad,
+    ArrayEditor, ColorPicker, ColorPopup, Curve, CurveEditor, GRADIENT_PRESETS, Gradient,
+    GradientEditor, GradientPreset, PointEditor, VectorEditor, XYPad,
 };
 pub use icon::{Icon, Stroke};
 pub use icon_button::IconButton;

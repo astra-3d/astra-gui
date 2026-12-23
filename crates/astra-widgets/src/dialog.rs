@@ -218,22 +218,17 @@ impl Dialog {
             valid.into(),
         );
     }
-    /// Edit a colour in a private draft. Cancel or Escape leaves the source untouched.
+    /// Choose a colour in a [`ColorPopup`](crate::ColorPopup) beside the calling control.
+    /// Escape leaves the source untouched; anything else that closes it accepts a new colour.
     pub fn color(
         cx: &mut EventCx<'_>,
         title: &str,
         initial: astra_core::Color,
         accept: impl Fn(astra_core::Color) + 'static,
     ) {
-        let scope = Scope::new();
-        let draft = scope.run(|| signal(initial));
-        Self::show(
-            cx,
-            title,
-            crate::ColorPicker::new("Color", draft).into(),
-            scope,
-            Some(Rc::new(move || accept(draft.get_untracked()))),
-        );
+        crate::ColorPopup::new(title, initial)
+            .on_done(accept)
+            .open(cx);
     }
     /// Edit a private draft and write back when confirmed.
     pub fn input(cx: &mut EventCx<'_>, title: &str, value: Signal<String>) {
