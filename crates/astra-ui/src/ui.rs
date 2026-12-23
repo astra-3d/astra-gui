@@ -7,7 +7,7 @@ use std::time::Duration;
 
 use astra_core::{
     CursorIcon, FileDialogRequest, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Role,
-    Size, Vec2, WindowAction, WindowChrome,
+    Size, WindowAction, WindowChrome,
 };
 use astra_layout::SizeHint;
 use astra_reactive::{Scope, Signal, Tracker, signal};
@@ -56,8 +56,6 @@ pub(crate) struct Node {
     subtree_paint_dirty: bool,
     /// The widget's drawing, kept until it repaints. Taken out while it paints.
     fragment: DisplayList,
-    /// Opacity and offset of the widget with everything inside it, during a transition.
-    pub(crate) presence: Option<(f32, Vec2)>,
     scope: Scope,
     layout_tracker: Tracker,
     paint_tracker: Tracker,
@@ -248,7 +246,7 @@ impl Ui {
         })
     }
 
-    pub(crate) fn node_mut(&mut self, id: WidgetId) -> Option<&mut Node> {
+    fn node_mut(&mut self, id: WidgetId) -> Option<&mut Node> {
         self.nodes
             .get_mut(id.index as usize)
             .filter(|n| n.alive && n.generation == id.generation)
@@ -412,7 +410,6 @@ impl Ui {
             paint_dirty: true,
             subtree_paint_dirty: false,
             fragment: DisplayList::new(),
-            presence: None,
             scope,
             layout_tracker,
             paint_tracker,
@@ -853,7 +850,6 @@ impl Ui {
         if node.rect.is_empty() || node.rect.intersect(visible).is_empty() {
             return;
         }
-        let start = list.len();
         list.extend_from(&node.fragment);
         let visible = if node.clip {
             list.push_clip(node.rect);
@@ -866,9 +862,6 @@ impl Ui {
         }
         if node.clip {
             list.pop_clip();
-        }
-        if let Some((opacity, offset)) = node.presence {
-            list.present(start, opacity, offset);
         }
     }
 

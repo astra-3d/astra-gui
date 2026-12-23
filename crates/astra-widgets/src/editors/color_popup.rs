@@ -10,8 +10,8 @@ use astra_reactive::{Scope, Signal, effect, signal, untrack};
 use astra_render::{Border, DisplayList};
 use astra_style::{DropdownStyle, Styles, TextRole};
 use astra_ui::{
-    AccessItem, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Tween,
-    Widget, WidgetId,
+    AccessItem, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation, Role, Widget,
+    WidgetId,
 };
 use std::rc::Rc;
 
@@ -106,14 +106,6 @@ impl ColorPopup {
         });
         let tell = Rc::new(self.change);
         scope.run(|| state.connect(self.opacity, &tell));
-        let styles = cx.styles();
-        let mut animation = Tween::new(0.);
-        animation.set_target(
-            1.,
-            cx.elapsed(),
-            styles.theme.motion.fast,
-            styles.theme.motion.easing,
-        );
         let typed = Rc::clone(&tell);
         let field = TextField::new(state.hex)
             .text_role(TextRole::Small)
@@ -158,7 +150,6 @@ impl ColorPopup {
             area: Rect::ZERO,
             active: Part::Plane,
             drag: false,
-            animation,
             caption: TextCache::default(),
             modes: Default::default(),
         };
@@ -307,7 +298,6 @@ struct Popup {
     /// What the arrow keys change.
     active: Part,
     drag: bool,
-    animation: Tween,
     caption: TextCache,
     modes: [TextCache; 2],
 }
@@ -529,12 +519,6 @@ impl Widget for Popup {
         cx.place_child(1, Rect::from_xywh(x, y + numbers, inner, FIELD));
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
-        let now = cx.elapsed();
-        if self.animation.is_running(now) {
-            cx.animate();
-        }
-        let shown = self.animation.value(now);
-        cx.present(shown, Vec2::new(0., -6. * (1. - shown)));
         let styles = cx.styles();
         let s = EditorStyle::resolve(&styles, Default::default());
         let menu = DropdownStyle::resolve(&styles);

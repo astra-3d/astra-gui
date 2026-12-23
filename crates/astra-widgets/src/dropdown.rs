@@ -7,7 +7,7 @@ use astra_render::{Border, BoxShadow, DisplayList};
 use astra_style::{DropdownStyle, Styles, TextRole};
 use astra_ui::{
     AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, PaintCx, Propagation, Role,
-    TimerId, Tween, Widget, WidgetId,
+    TimerId, Widget, WidgetId,
 };
 
 use astra_text::TextLayout;
@@ -196,13 +196,6 @@ impl Dropdown {
         }
         let styles = cx.styles();
         let style = DropdownStyle::resolve(&styles);
-        let mut animation = Tween::new(0.);
-        animation.set_target(
-            1.,
-            cx.elapsed(),
-            styles.theme.motion.fast,
-            styles.theme.motion.easing,
-        );
         let query = self.search.as_ref().map(|_| {
             let scope = Scope::new();
             (scope, scope.run(|| signal(String::new())))
@@ -226,7 +219,6 @@ impl Dropdown {
             pointer: None,
             down: None,
             delayed: None,
-            animation,
         });
         if let (Some((_, value)), Some((hint, _))) = (query, self.search) {
             layer = layer.child(
@@ -371,7 +363,6 @@ struct Layer {
     pointer: Option<Point>,
     down: Option<Hit>,
     delayed: Option<(TimerId, Hit)>,
-    animation: Tween,
 }
 impl Drop for Layer {
     fn drop(&mut self) {
@@ -782,18 +773,6 @@ impl Widget for Layer {
     fn paint(&mut self, cx: &mut PaintCx<'_>) {
         let s = DropdownStyle::resolve(&cx.styles());
         let p = &s.popup;
-        let now = cx.elapsed();
-        if self.animation.is_running(now) {
-            cx.animate()
-        }
-        let dy = if self.columns[0].area.y() < self.anchor.y() {
-            p.gap
-        } else {
-            -p.gap
-        };
-        // As a whole, so that the search field comes along with the rest.
-        let shown = self.animation.value(now);
-        cx.present(shown, Vec2::new(0., dy * (1. - shown)));
         let mut entries = &mut self.entries;
         for (depth, col) in self.columns.iter().enumerate() {
             let area = col.area;

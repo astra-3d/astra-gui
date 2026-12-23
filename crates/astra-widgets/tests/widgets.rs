@@ -1417,7 +1417,7 @@ fn searchable_dropdown_filters_details_and_handles_empty_results() {
 }
 
 #[test]
-fn a_dropdown_appears_as_a_whole_and_lines_up_with_its_anchor() {
+fn a_dropdown_appears_at_once_and_lines_up_with_its_anchor() {
     use astra_core::Rect;
     use astra_render::Command;
     use astra_widgets::{Dropdown, MenuEntry};
@@ -1438,26 +1438,21 @@ fn a_dropdown_appears_as_a_whole_and_lines_up_with_its_anchor() {
     .into()]);
     u.set_size(Size::new(400., 300.));
     key(&mut u, NamedKey::Tab);
-    // Every text of the menu, also the one of the search field, is faint at first.
     let open = |u: &mut Ui, at: u64| {
         let before = u.frame(Duration::from_secs(at)).0.len();
         key(u, NamedKey::Enter);
+        // The first picture is the last one: nothing moves or fades.
         let mut texts = |millis: u64| {
             let (list, _) = u.frame(Duration::from_secs(at) + Duration::from_millis(millis));
             let texts = list.commands()[before..].iter().filter_map(|c| match c {
-                Command::Text { color, .. } => Some(color.a),
+                Command::Text { color, origin, .. } => Some((color.a, origin.y)),
                 _ => None,
             });
             texts.collect::<Vec<_>>()
         };
-        let faint = texts(1);
-        assert!(
-            faint.len() >= 2 && faint.iter().all(|a| *a < 0.3),
-            "{faint:?}"
-        );
-        texts(500);
-        let shown = texts(501);
-        assert!(shown.iter().all(|a| *a > 0.3), "{shown:?}");
+        let first = texts(1);
+        assert!(first.len() >= 2);
+        assert_eq!(first, texts(400));
         let tree = u.access_tree();
         let item = tree
             .nodes

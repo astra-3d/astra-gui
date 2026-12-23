@@ -146,7 +146,7 @@ A conversation is a `Signal<Vec<Message>>`. Use `Signal::update` to append a use
 
 ### Application shell
 
-`Menu`, `MenuBar` and `ContextMenu` use `Dropdown` for command menus. Each column has its own selection and scroll offset. An optional text field filters top-level labels and details, and the letters that match are marked. A popup fades in as a whole with `PaintCx::present`, which applies to everything inside a widget while the display list is put together, so nothing is laid out or painted again for it. A command runs with the opener’s event context so a new dialog can restore focus after the menu disappears. Combo boxes use a separate list for choosing a value.
+`Menu`, `MenuBar` and `ContextMenu` use `Dropdown` for command menus. Each column has its own selection and scroll offset. An optional text field filters top-level labels and details, and the letters that match are marked. Popups appear at once, without a transition. A command runs with the opener’s event context so a new dialog can restore focus after the menu disappears. Combo boxes use a separate list for choosing a value.
 
 Buttons and text inputs read `loading` and `disabled` independently. Either state blocks input and removes the control from focus traversal. Explicitly disabled controls hide the spinner. `Spinner` uses the frame clock and stays still when motion is off.
 
