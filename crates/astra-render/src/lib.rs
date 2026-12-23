@@ -39,7 +39,7 @@ mod renderer;
 mod surface;
 
 pub use display_list::{Border, BoxShadow, Command, DisplayList};
-pub use gpu::{GpuContext, RenderError};
+pub use gpu::{GpuContext, GpuRequest, RenderError};
 pub use headless::Image;
 pub use layer::{GpuFrame, GpuLayer};
 pub use prepare::PrepareStats;

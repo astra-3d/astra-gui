@@ -222,6 +222,7 @@ fn windowed(args: &Args) -> Result<(), String> {
         ui_scale,
         background: view.background(light),
         text_hinting: false,
+        gpu: Default::default(),
         exit_after_frames: frames,
         exit_after: idle.map(std::time::Duration::from_secs_f64),
         theme: view.theme(light),

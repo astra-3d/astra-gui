@@ -12,7 +12,7 @@ use astra_core::{
     ScrollDelta, Size, WindowAction, WindowChrome,
 };
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
-use astra_render::{DisplayList, GpuContext, RenderError, Renderer, WindowSurface};
+use astra_render::{DisplayList, GpuContext, GpuRequest, RenderError, Renderer, WindowSurface};
 use astra_style::{Theme, UiScale};
 use astra_text::FontSystem;
 use astra_ui::{Element, InputEvent, Ui};
@@ -34,6 +34,8 @@ pub struct AppOptions {
     /// Whether glyphs are hinted (fitted to the pixel grid). Off keeps their designed
     /// shapes, as macOS does; on looks like text on Windows and most Linux desktops.
     pub text_hinting: bool,
+    /// What a renderer of the application needs of the GPU, for embedded viewports.
+    pub gpu: GpuRequest,
     /// Exit after this many frames have been presented, redrawing continuously until then.
     /// For smoke tests and throughput measurements; leave `None` for a normal application.
     pub exit_after_frames: Option<u64>,
@@ -50,6 +52,7 @@ impl Default for AppOptions {
             background: Color::from_hex(0x191919),
             theme: Theme::default(),
             text_hinting: false,
+            gpu: GpuRequest::default(),
             exit_after_frames: None,
             exit_after: None,
         }
@@ -452,7 +455,8 @@ impl<C: Content> Runner<C> {
         let window = platform.create_window(&self.options.window)?;
         self.reached("window");
         let (width, height) = window.physical_size();
-        let (gpu, surface) = GpuContext::new_with_window(window.clone(), width, height)?;
+        let (gpu, surface) =
+            GpuContext::new_with_window_and(window.clone(), width, height, self.options.gpu)?;
         self.reached("GPU device");
         let mut renderer = Renderer::new(&gpu, surface.format());
         renderer.set_text_hinting(self.options.text_hinting);

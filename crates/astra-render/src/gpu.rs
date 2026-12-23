@@ -52,6 +52,16 @@ impl std::error::Error for RenderError {
     }
 }
 
+/// What an application asks of the GPU beyond what Astra itself needs, for a renderer of its
+/// own that draws into embedded viewports on the same device.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct GpuRequest {
+    /// Features to turn on where the adapter has them. Ask the device which ones it got.
+    pub features: wgpu::Features,
+    /// Prefer the fast GPU of a machine that has two. `WGPU_POWER_PREF` comes first.
+    pub high_performance: bool,
+}
+
 /// The GPU instance, adapter, device and queue.
 ///
 /// Create one per process and share it: every window surface, the renderer and any
@@ -79,12 +89,21 @@ impl GpuContext {
     ///
     /// Fails if no adapter at all is available or the device cannot be created.
     pub fn new_headless() -> Result<Self, RenderError> {
+        Self::new_headless_with(GpuRequest::default())
+    }
+
+    /// Like [`new_headless`](Self::new_headless), with more than Astra needs.
+    ///
+    /// # Errors
+    ///
+    /// Like [`new_headless`](Self::new_headless).
+    pub fn new_headless_with(request: GpuRequest) -> Result<Self, RenderError> {
         // Honours WGPU_BACKEND and related variables, which is how a user or a CI job picks
         // a backend without rebuilding.
         let instance =
             wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let adapter = request_adapter(&instance, None)?;
-        Self::with_adapter(instance, adapter)
+        let adapter = request_adapter(&instance, None, request)?;
+        Self::with_adapter(instance, adapter, request)
     }
 
     /// Creates a context together with a surface for `window`, choosing an adapter that
@@ -105,14 +124,31 @@ impl GpuContext {
     where
         W: wgpu::WindowHandle + wgpu::rwh::HasDisplayHandle + Clone + fmt::Debug + 'static,
     {
+        Self::new_with_window_and(window, width, height, GpuRequest::default())
+    }
+
+    /// Like [`new_with_window`](Self::new_with_window), with more than Astra needs.
+    ///
+    /// # Errors
+    ///
+    /// Like [`new_with_window`](Self::new_with_window).
+    pub fn new_with_window_and<W>(
+        window: W,
+        width: u32,
+        height: u32,
+        request: GpuRequest,
+    ) -> Result<(Self, crate::WindowSurface), RenderError>
+    where
+        W: wgpu::WindowHandle + wgpu::rwh::HasDisplayHandle + Clone + fmt::Debug + 'static,
+    {
         let instance = wgpu::Instance::new(
             wgpu::InstanceDescriptor::new_with_display_handle_from_env(Box::new(window.clone())),
         );
         let surface = instance
             .create_surface(window)
             .map_err(RenderError::CreateSurface)?;
-        let adapter = request_adapter(&instance, Some(&surface))?;
-        let gpu = Self::with_adapter(instance, adapter)?;
+        let adapter = request_adapter(&instance, Some(&surface), request)?;
+        let gpu = Self::with_adapter(instance, adapter, request)?;
         let surface = crate::WindowSurface::new(&gpu, surface, width, height)?;
         Ok((gpu, surface))
     }
@@ -143,12 +179,17 @@ impl GpuContext {
         format!("{} ({:?}, {:?})", info.name, info.backend, info.device_type)
     }
 
-    fn with_adapter(instance: wgpu::Instance, adapter: wgpu::Adapter) -> Result<Self, RenderError> {
+    fn with_adapter(
+        instance: wgpu::Instance,
+        adapter: wgpu::Adapter,
+        request: GpuRequest,
+    ) -> Result<Self, RenderError> {
         let descriptor = wgpu::DeviceDescriptor {
             label: Some("astra"),
             // Ask for what the adapter offers, so large windows and textures work on
             // capable hardware while the renderer itself relies only on baseline features.
             required_limits: adapter.limits(),
+            required_features: request.features & adapter.features(),
             ..Default::default()
         };
         let (device, queue) = pollster::block_on(adapter.request_device(&descriptor))
@@ -165,11 +206,16 @@ impl GpuContext {
 fn request_adapter(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
+    wanted: GpuRequest,
 ) -> Result<wgpu::Adapter, RenderError> {
+    let preference = if wanted.high_performance {
+        wgpu::PowerPreference::HighPerformance
+    } else {
+        wgpu::PowerPreference::LowPower
+    };
     let request = |force_fallback_adapter| {
         pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-            power_preference:
-                wgpu::PowerPreference::from_env().unwrap_or(wgpu::PowerPreference::LowPower),
+            power_preference: wgpu::PowerPreference::from_env().unwrap_or(preference),
             force_fallback_adapter,
             compatible_surface: surface,
             ..Default::default()
@@ -178,5 +224,25 @@ fn request_adapter(
     match request(false) {
         Ok(adapter) => Ok(adapter),
         Err(first) => request(true).map_err(|_| RenderError::NoAdapter(first)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_device_gets_the_features_that_were_asked_for_and_exist() {
+        let features = wgpu::Features::INDIRECT_FIRST_INSTANCE | wgpu::Features::TIMESTAMP_QUERY;
+        let request = GpuRequest {
+            features,
+            ..Default::default()
+        };
+        // Without a GPU there is nothing to ask.
+        let Ok(gpu) = GpuContext::new_headless_with(request) else {
+            return;
+        };
+        let has = gpu.device.features();
+        assert!(has.contains(features & gpu.adapter.features()));
     }
 }
