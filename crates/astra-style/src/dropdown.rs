@@ -16,8 +16,8 @@ pub struct DropdownStyle {
     pub disabled: Color,
     /// Group separator.
     pub separator: Color,
-    /// Top edge of the panel.
-    pub highlight: Color,
+    /// Behind the letters that a search has found.
+    pub found: Color,
     /// Default width when the caller has no preference.
     pub width: f32,
     /// Preferred child panel width.
@@ -89,7 +89,7 @@ impl DropdownStyle {
             muted: a.text_muted,
             disabled: styles.palette.text_disabled,
             separator: styles.palette.separator,
-            highlight: a.text.with_alpha(0.045),
+            found: a.accent.with_alpha(0.45),
             grace: Duration::from_millis(180),
             popup,
         }

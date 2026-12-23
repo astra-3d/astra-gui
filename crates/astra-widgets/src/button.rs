@@ -11,6 +11,7 @@ use crate::icon_button::{Click, click};
 
 enum Shape {
     Standard,
+    Flat,
     Pill,
     Dialog,
 }
@@ -82,6 +83,13 @@ impl Button {
         self
     }
 
+    /// Without a light edge or a shadow, for calm panels.
+    #[must_use]
+    pub fn flat(mut self) -> Self {
+        self.shape = Shape::Flat;
+        self
+    }
+
     pub(crate) fn dialog_action(mut self) -> Self {
         self.shape = Shape::Dialog;
         self
@@ -102,6 +110,7 @@ impl Button {
         };
         match self.shape {
             Shape::Standard => style,
+            Shape::Flat => style.flat(),
             Shape::Pill => style.pill(styles),
             Shape::Dialog => style.dialog(styles),
         }

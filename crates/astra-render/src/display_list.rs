@@ -255,6 +255,51 @@ impl DisplayList {
         self.commands.push(command);
     }
 
+    /// Moves the commands from index `from` on by `offset`, and multiplies the opacity of
+    /// their colours. Embedded GPU layers move but keep their opacity.
+    pub fn present(&mut self, from: usize, opacity: f32, offset: Vec2) {
+        let fade = |c: &mut Color| *c = c.fade(opacity);
+        for command in self.commands.iter_mut().skip(from) {
+            match command {
+                Command::Layer { rect, .. } | Command::PushClip { rect, .. } => {
+                    *rect = rect.translate(offset);
+                }
+                Command::RoundedRect {
+                    rect, fill, border, ..
+                } => {
+                    *rect = rect.translate(offset);
+                    fade(fill);
+                    if let Some(border) = border {
+                        fade(&mut border.color);
+                    }
+                }
+                Command::Gradient {
+                    rect, start, end, ..
+                } => {
+                    *rect = rect.translate(offset);
+                    fade(start);
+                    fade(end);
+                }
+                Command::Shadow { rect, shadow, .. } => {
+                    *rect = rect.translate(offset);
+                    fade(&mut shadow.color);
+                }
+                Command::PopClip => {}
+                Command::Line {
+                    from, to, color, ..
+                } => {
+                    *from = *from + offset;
+                    *to = *to + offset;
+                    fade(color);
+                }
+                Command::Text { origin, color, .. } => {
+                    *origin = *origin + offset;
+                    fade(color);
+                }
+            }
+        }
+    }
+
     /// Appends every command of `other`.
     pub fn extend_from(&mut self, other: &DisplayList) {
         self.commands.extend_from_slice(&other.commands);

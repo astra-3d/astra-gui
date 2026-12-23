@@ -3,7 +3,7 @@
 use std::rc::Rc;
 use std::time::Duration;
 
-use astra_core::{CursorIcon, Modifiers, Rect, WindowAction, WindowChrome};
+use astra_core::{CursorIcon, Modifiers, Rect, Vec2, WindowAction, WindowChrome};
 use astra_layout::SizeHint;
 use astra_render::DisplayList;
 use astra_style::Styles;
@@ -167,6 +167,15 @@ impl PaintCx<'_> {
     pub fn request_animation(&mut self) {
         if !self.ui.animating.contains(&self.id) {
             self.ui.animating.push(self.id);
+        }
+    }
+
+    /// Draws the widget and everything inside it at `opacity` and moved by `offset`, until it
+    /// is told otherwise. For popups that appear: nothing is laid out or painted again for it.
+    pub fn present(&mut self, opacity: f32, offset: Vec2) {
+        let settled = opacity >= 1. && offset == Vec2::ZERO;
+        if let Some(node) = self.ui.node_mut(self.id) {
+            node.presence = (!settled).then_some((opacity, offset));
         }
     }
 

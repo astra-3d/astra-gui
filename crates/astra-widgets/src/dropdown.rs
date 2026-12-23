@@ -10,6 +10,10 @@ use astra_ui::{
     TimerId, Tween, Widget, WidgetId,
 };
 
+use astra_text::TextLayout;
+use std::ops::Range;
+
+type Picture = Box<dyn FnMut(&mut PaintCx<'_>, Rect, Color)>;
 type Pick = Box<dyn FnMut(&mut EventCx<'_>)>;
 
 /// One command, submenu, heading or separator in a [Dropdown].
@@ -18,6 +22,7 @@ pub struct MenuEntry {
     detail: String,
     shortcut: String,
     icon: Option<Icon>,
+    picture: Option<(Option<Color>, Picture)>,
     tint: Option<Color>,
     selected: bool,
     disabled: bool,
@@ -35,6 +40,7 @@ impl MenuEntry {
             detail: String::new(),
             shortcut: String::new(),
             icon: None,
+            picture: None,
             tint: None,
             selected: false,
             disabled: false,
@@ -98,6 +104,20 @@ impl MenuEntry {
         self.shortcut = keys.into();
         self
     }
+    /// Draw something else in the place of the icon, such as a glyph of an icon font. It gets a
+    /// square and the ink: `color`, or that of the label, or a faint one while disabled.
+    #[must_use]
+    pub fn picture(
+        mut self,
+        color: Option<Color>,
+        draw: impl FnMut(&mut PaintCx<'_>, Rect, Color) + 'static,
+    ) -> Self {
+        self.picture = Some((color, Box::new(draw)));
+        self
+    }
+    fn has_picture(&self) -> bool {
+        self.icon.is_some() || self.picture.is_some()
+    }
     /// Colour the icon and the label, for example by category.
     #[must_use]
     pub fn tint(mut self, color: Color) -> Self {
@@ -127,6 +147,7 @@ pub struct Dropdown {
     width: Option<f32>,
     search: Option<(String, String)>,
     open: Option<Signal<bool>>,
+    centered: bool,
 }
 impl Dropdown {
     /// Build a dropdown with the supplied top-level entries.
@@ -137,7 +158,14 @@ impl Dropdown {
             width: None,
             search: None,
             open: None,
+            centered: false,
         }
+    }
+    /// Centre it on its anchor, instead of starting where the anchor does.
+    #[must_use]
+    pub fn centered(mut self) -> Self {
+        self.centered = true;
+        self
     }
     /// Preferred width in logical pixels, limited to the window.
     #[must_use]
@@ -185,6 +213,7 @@ impl Dropdown {
             columns: vec![root],
             owner: cx.id(),
             open: self.open,
+            centered: self.centered,
             anchor,
             width: self.width,
             query,
@@ -330,6 +359,7 @@ impl Column {
 struct Layer {
     owner: WidgetId,
     open: Option<Signal<bool>>,
+    centered: bool,
     anchor: Rect,
     width: Option<f32>,
     entries: Vec<MenuEntry>,
@@ -374,14 +404,56 @@ fn panel(list: &mut DisplayList, r: Rect, s: &DropdownStyle) {
         p.background,
         Some(Border::new(p.border_width, p.border)),
     );
-    list.push_rounded_clip(r, p.radius);
-    list.fill_rect(
-        Rect::from_xywh(r.x(), r.y(), r.width(), 2. * p.border_width),
-        s.highlight,
-    );
-    list.pop_clip();
 }
-fn draw_entry(cx: &mut PaintCx<'_>, e: &mut MenuEntry, r: Rect, hot: bool, s: &DropdownStyle) {
+/// Where `wanted`, in small letters, is in `text`, whatever the size of its letters.
+#[must_use]
+pub fn find_text(text: &str, wanted: &str) -> Vec<Range<usize>> {
+    let mut found: Vec<Range<usize>> = vec![];
+    if wanted.is_empty() {
+        return found;
+    }
+    for (start, _) in text.char_indices() {
+        if found.last().is_some_and(|r| start < r.end) {
+            continue;
+        }
+        let mut left = wanted.chars();
+        for (at, c) in text[start..].char_indices() {
+            if !c.to_lowercase().all(|c| left.next() == Some(c)) {
+                break;
+            }
+            if left.as_str().is_empty() {
+                found.push(start..start + at + c.len_utf8());
+                break;
+            }
+        }
+    }
+    found
+}
+/// Marks what a search has found in a line of text. Draw it before the text itself. `wanted`
+/// is in small letters, and `layout` shows `text` from `origin` on.
+pub fn mark_found(
+    list: &mut DisplayList,
+    layout: &TextLayout,
+    origin: Point,
+    text: &str,
+    wanted: &str,
+    color: Color,
+) {
+    for range in find_text(text, wanted) {
+        for r in layout.selection_rects(range) {
+            let r = r.translate(Vec2::new(origin.x, origin.y));
+            list.fill_rounded_rect(r.inflate(1., 0.), 2., color);
+        }
+    }
+}
+fn draw_entry(
+    cx: &mut PaintCx<'_>,
+    e: &mut MenuEntry,
+    r: Rect,
+    [hot, pictures]: [bool; 2],
+    filter: &str,
+    s: &DropdownStyle,
+) {
     let p = &s.popup;
     let mid = r.center().y;
     let heading = e.heading_only();
@@ -411,12 +483,16 @@ fn draw_entry(cx: &mut PaintCx<'_>, e: &mut MenuEntry, r: Rect, hot: bool, s: &D
         );
     }
     let mut x = r.x() + p.item_inset;
-    if let Some(icon) = e.icon {
-        icon.paint(
-            cx.list(),
-            Rect::from_xywh(x, mid - s.icon / 2., s.icon, s.icon),
-            color,
-        );
+    let square = Rect::from_xywh(x, mid - s.icon / 2., s.icon, s.icon);
+    if let Some((own, draw)) = &mut e.picture {
+        let ink = own.filter(|_| !e.disabled).unwrap_or(color);
+        draw(cx, square, ink);
+        x += s.icon + s.icon_gap;
+    } else if let Some(icon) = e.icon {
+        icon.paint(cx.list(), square, color);
+        x += s.icon + s.icon_gap;
+    } else if pictures && !heading {
+        // Names line up, also those without a picture.
         x += s.icon + s.icon_gap;
     }
     let mut end = r.max.x - p.item_inset;
@@ -452,17 +528,17 @@ fn draw_entry(cx: &mut PaintCx<'_>, e: &mut MenuEntry, r: Rect, hot: bool, s: &D
     } else {
         s.line_step / 2.
     };
-    cx.list().text(
-        text_origin(r.translate(Vec2::new(0., -shift)), &title, x),
-        &title,
-        color,
-    );
+    let origin = text_origin(r.translate(Vec2::new(0., -shift)), &title, x);
+    mark_found(cx.list(), &title, origin, &e.title, filter, s.found);
+    cx.list().text(origin, &title, color);
     if !e.detail.is_empty() {
         let detail = e
             .secondary
             .get_elided(cx.fonts(), &e.detail, &s.caption, width);
+        let origin = text_origin(r.translate(Vec2::new(0., shift)), &detail, x);
+        mark_found(cx.list(), &detail, origin, &e.detail, filter, s.found);
         cx.list().text(
-            text_origin(r.translate(Vec2::new(0., shift)), &detail, x),
+            origin,
             &detail,
             if e.disabled { s.disabled } else { s.muted },
         );
@@ -588,7 +664,15 @@ impl Layer {
             .min(up.max(down).max(search + 2. * p.padding + p.item_height))
             .min(window.height());
         let w = self.width.unwrap_or(s.width).clamp(0., window.width());
-        let x = self.anchor.x().min(window.max.x - w).max(window.x());
+        let x = if self.centered {
+            self.anchor.center().x - w / 2.
+        } else if self.anchor.x() + w > window.max.x {
+            // Without room it ends where the anchor does, so that the two still line up.
+            self.anchor.max.x - w
+        } else {
+            self.anchor.x()
+        };
+        let x = x.round().min(window.max.x - w).max(window.x());
         let y = if above {
             self.anchor.y() - p.gap - h
         } else {
@@ -707,10 +791,12 @@ impl Widget for Layer {
         } else {
             -p.gap
         };
-        let slide = Vec2::new(0., dy * (1. - self.animation.value(now)));
+        // As a whole, so that the search field comes along with the rest.
+        let shown = self.animation.value(now);
+        cx.present(shown, Vec2::new(0., dy * (1. - shown)));
         let mut entries = &mut self.entries;
         for (depth, col) in self.columns.iter().enumerate() {
-            let area = col.area.translate(slide);
+            let area = col.area;
             if area.is_empty() {
                 break;
             }
@@ -733,7 +819,7 @@ impl Widget for Layer {
                     s.separator,
                 );
             }
-            let clip = col.clip.translate(slide);
+            let clip = col.clip;
             if clip.is_empty() {
                 break;
             }
@@ -748,6 +834,7 @@ impl Widget for Layer {
                 cx.list()
                     .text(text_origin(clip, &l, clip.x() + p.item_inset), &l, s.muted);
             }
+            let pictures = entries.iter().any(MenuEntry::has_picture);
             let start = col.rows.partition_point(|r| r.top + r.height <= col.offset);
             for row in &col.rows[start..] {
                 let y = clip.y() + row.top - col.offset;
@@ -758,7 +845,8 @@ impl Widget for Layer {
                     cx,
                     &mut entries[row.index],
                     Rect::from_xywh(clip.x(), y, clip.width(), row.height),
-                    col.active == Some(row.index),
+                    [col.active == Some(row.index), pictures],
+                    if depth == 0 { &self.filter } else { "" },
                     &s,
                 );
             }

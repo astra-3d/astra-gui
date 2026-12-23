@@ -1417,6 +1417,74 @@ fn searchable_dropdown_filters_details_and_handles_empty_results() {
 }
 
 #[test]
+fn a_dropdown_appears_as_a_whole_and_lines_up_with_its_anchor() {
+    use astra_core::Rect;
+    use astra_render::Command;
+    use astra_widgets::{Dropdown, MenuEntry};
+    let anchor = signal(Rect::from_xywh(300., 20., 60., 20.));
+    let centered = signal(false);
+    let mut u = ui([Button::with_context("Pick", move |cx| {
+        let entries = vec![MenuEntry::item("Local", None, |_| {})];
+        let menu = Dropdown::new(entries)
+            .width(120.)
+            .searchable("Find", "None");
+        let menu = if centered.get() {
+            menu.centered()
+        } else {
+            menu
+        };
+        menu.open_at(cx, anchor.get());
+    })
+    .into()]);
+    u.set_size(Size::new(400., 300.));
+    key(&mut u, NamedKey::Tab);
+    // Every text of the menu, also the one of the search field, is faint at first.
+    let open = |u: &mut Ui, at: u64| {
+        let before = u.frame(Duration::from_secs(at)).0.len();
+        key(u, NamedKey::Enter);
+        let mut texts = |millis: u64| {
+            let (list, _) = u.frame(Duration::from_secs(at) + Duration::from_millis(millis));
+            let texts = list.commands()[before..].iter().filter_map(|c| match c {
+                Command::Text { color, .. } => Some(color.a),
+                _ => None,
+            });
+            texts.collect::<Vec<_>>()
+        };
+        let faint = texts(1);
+        assert!(
+            faint.len() >= 2 && faint.iter().all(|a| *a < 0.3),
+            "{faint:?}"
+        );
+        texts(500);
+        let shown = texts(501);
+        assert!(shown.iter().all(|a| *a > 0.3), "{shown:?}");
+        let tree = u.access_tree();
+        let item = tree
+            .nodes
+            .iter()
+            .find(|n| n.label.as_deref() == Some("Local"));
+        let rect = item.unwrap().rect;
+        key(u, NamedKey::Escape);
+        rect
+    };
+    // There is no room to the right, so it ends where its anchor does.
+    let r = open(&mut u, 1);
+    assert!((r.center().x - 300.).abs() <= 1., "{r:?}");
+    anchor.set(Rect::from_xywh(200., 20., 60., 20.));
+    centered.set(true);
+    let r = open(&mut u, 3);
+    assert!((r.center().x - 230.).abs() <= 1., "{r:?}");
+}
+
+#[test]
+fn text_is_found_whatever_the_size_of_its_letters() {
+    use astra_widgets::find_text;
+    assert_eq!(find_text("Light a light", "light"), [0..5, 8..13]);
+    assert_eq!(find_text("Größe ÖLÖL", "ölö").first(), Some(&(8..13)));
+    assert!(find_text("Light", "").is_empty() && find_text("Lig", "light").is_empty());
+}
+
+#[test]
 fn searchable_submenu_dialog_returns_focus_to_the_trigger() {
     use astra_widgets::{Dialog, Dropdown, MenuEntry};
     let mut u = ui([Button::with_context("Options", |cx| {

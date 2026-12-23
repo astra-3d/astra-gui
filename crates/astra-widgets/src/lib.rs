@@ -90,7 +90,7 @@ pub use containers::{Flex, Form, Grid, Panel, PanelKind, Section};
 pub use dialog::{Dialog, SearchPalette};
 pub use document::{CodeBlock, MarkdownView, Message, MessageList, RichText};
 pub use drawer::{Drawer, Side};
-pub use dropdown::{Dropdown, MenuEntry};
+pub use dropdown::{Dropdown, MenuEntry, find_text, mark_found};
 pub use dynamic::Dynamic;
 pub use editors::{
     ArrayEditor, ColorPicker, Curve, CurveEditor, GRADIENT_PRESETS, Gradient, GradientEditor,

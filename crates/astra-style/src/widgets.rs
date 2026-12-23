@@ -301,6 +301,14 @@ impl ButtonStyle {
         self
     }
 
+    /// The same button without a light edge or a shadow.
+    #[must_use]
+    pub fn flat(mut self) -> Self {
+        self.frame.highlight = Color::TRANSPARENT;
+        self.frame.shadow = Color::TRANSPARENT;
+        self
+    }
+
     /// Compact rounded action for title bars and dense toolbars.
     #[must_use]
     pub fn pill(mut self, styles: &Styles) -> Self {
