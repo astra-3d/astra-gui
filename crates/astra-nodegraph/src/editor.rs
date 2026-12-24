@@ -4,7 +4,7 @@ use astra_core::{Color, CursorIcon, Key, NamedKey, Point, PointerButton, Rect, V
 use astra_layout::SizeHint;
 use astra_reactive::Signal;
 use astra_render::{Border, BoxShadow, DisplayList};
-use astra_style::{CanvasStyle, GraphStyle, Styles, name_color};
+use astra_style::{CanvasStyle, GraphStyle, SplitCards, Styles, name_color};
 use astra_ui::{
     AccessItem, AccessState, ArrangeCx, Element, Event, EventCx, MeasureCx, PaintCx, Propagation,
     Role, Widget,
@@ -739,6 +739,8 @@ pub struct GraphEditor {
     wiring: Rc<Cell<Wiring>>,
     bending: Rc<Cell<Option<Bending>>>,
     straight: Rc<Cell<Signal<bool>>>,
+    /// Whether texts are asked for in dialogs.
+    asks: bool,
     style: Look,
     colors: Rc<RefCell<Option<Colors>>>,
     pinned: Rc<Cell<Option<Signal<Option<u64>>>>>,
@@ -814,6 +816,7 @@ impl GraphEditor {
             bending,
             straight,
             colors,
+            asks: true,
             style,
             pinned,
             icons,
@@ -861,6 +864,13 @@ impl GraphEditor {
     #[must_use]
     pub fn style(self, style: impl Fn(&Styles) -> GraphStyle + 'static) -> Self {
         *self.style.borrow_mut() = Some(Box::new(style));
+        self
+    }
+    /// Leave the texts of notes and groups to the application, instead of asking for them in
+    /// dialogs. New notes and groups come with an empty text.
+    #[must_use]
+    pub fn without_dialogs(mut self) -> Self {
+        self.asks = false;
         self
     }
     /// Colour categories and port types by name. Names without a colour get a stable one
@@ -968,13 +978,14 @@ impl GraphEditor {
             ),
         );
         let handler = self.handler.clone();
+        let asks = self.asks;
         let graph = self.graph;
         let selection = self.selection;
         let cannot_group = disabled.clone();
         buttons.push(
             Tooltip::new("Group selected nodes").with(
                 IconButton::with_context(Icon::RESTORE, "Group selected nodes", move |cx| {
-                    Self::group(cx, selection.get_untracked(), handler.clone());
+                    Self::group(cx, selection.get_untracked(), asks, handler.clone());
                 })
                 .disabled(astra_reactive::memo(move || {
                     cannot_group.get()
@@ -995,7 +1006,7 @@ impl GraphEditor {
         buttons.push(
             Tooltip::new("Add comment  ·  C").with(
                 IconButton::with_context(Icon::CHAT, "Add comment", move |cx| {
-                    Self::comment(cx, at.get(), None, handler.clone());
+                    Self::comment(cx, at.get(), None, asks, handler.clone());
                 })
                 .disabled(disabled.clone()),
             ),
@@ -1026,9 +1037,12 @@ impl GraphEditor {
             .child(Flex::column().with(buttons))
             .clip(true)
     }
-    fn group(cx: &mut EventCx<'_>, ids: Selection, handler: Handler) {
+    fn group(cx: &mut EventCx<'_>, ids: Selection, asks: bool, handler: Handler) {
         if ids.len() < 2 {
             return;
+        }
+        if !asks {
+            return handler(Edit::Group(ids, String::new()));
         }
         Dialog::prompt(cx, "Group selected nodes", "Group".into(), move |name| {
             if !name.trim().is_empty() {
@@ -1040,8 +1054,15 @@ impl GraphEditor {
         cx: &mut EventCx<'_>,
         at: Point,
         existing: Option<&crate::Comment>,
+        asks: bool,
         handler: Handler,
     ) {
+        if !asks {
+            if existing.is_none() {
+                handler(Edit::Comment(at, String::new()));
+            }
+            return;
+        }
         let id = existing.map(|c| c.id);
         let value = existing.map(|c| c.text.clone()).unwrap_or_default();
         Dialog::prompt(
@@ -1256,7 +1277,9 @@ impl GraphEditor {
         let s = resolved(&self.style, &styles);
         let camera = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
         let z = camera.zoom();
-        let Some(cards) = s.split.as_ref().filter(|c| z >= c.detail[0]) else {
+        // Without a size they are not there.
+        let has_marks = |c: &&SplitCards| z >= c.detail[0] && c.icons[1] > 0.;
+        let Some(cards) = s.split.as_ref().filter(has_marks) else {
             return false;
         };
         let graph = self.graph.get_untracked();
@@ -1584,10 +1607,11 @@ impl Widget for GraphEditor {
                         .world(cx.rect(), *position);
                     if *button == PointerButton::Primary
                         && *clicks == 2
+                        && self.asks
                         && let Some(id) = graph.index.hit(world)
                         && let Some(note) = graph.comments.iter().find(|c| c.id == id)
                     {
-                        Self::comment(cx, world, Some(note), self.handler.clone());
+                        Self::comment(cx, world, Some(note), true, self.handler.clone());
                         return Propagation::Stop;
                     }
                     if graph.index.hit(world).is_none() {
@@ -1662,7 +1686,7 @@ impl Widget for GraphEditor {
                             if k.modifiers.shift {
                                 (self.handler)(Edit::Ungroup(ids));
                             } else {
-                                Self::group(cx, ids, self.handler.clone());
+                                Self::group(cx, ids, self.asks, self.handler.clone());
                             }
                             return Propagation::Stop;
                         }
@@ -1700,7 +1724,7 @@ impl Widget for GraphEditor {
                                     (self.handler)(Edit::Paste(data, at));
                                 }
                             } else {
-                                Self::comment(cx, at, None, self.handler.clone());
+                                Self::comment(cx, at, None, self.asks, self.handler.clone());
                             }
                             return Propagation::Stop;
                         }

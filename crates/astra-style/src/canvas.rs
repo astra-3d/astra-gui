@@ -217,7 +217,8 @@ pub struct SplitCards {
     pub ink: Color,
     /// Width of the block with the icon at the start of the title bar, and its tint.
     pub block: (f32, Color),
-    /// Size of the icon and of the arrow at the end.
+    /// Size of the icon and of the arrow at the end. Without a size, cards have no arrow and
+    /// groups no menu.
     pub icons: [f32; 2],
     /// Side of the picture, its distance to the title bar, and its frame's thickness.
     pub picture: [f32; 3],

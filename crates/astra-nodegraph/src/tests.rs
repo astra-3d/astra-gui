@@ -317,6 +317,31 @@ fn an_application_can_draw_cards_in_another_style() {
     assert_eq!(edits.get(), [Edit::Fold(0)]);
 }
 #[test]
+fn an_application_can_ask_for_texts_itself() {
+    let (mut u, edits) = split_ui(|e| {
+        e.without_dialogs().style(|styles| {
+            let mut s = GraphStyle::resolve(styles);
+            s.split.as_mut().unwrap().icons[1] = 0.;
+            s
+        })
+    });
+    u.set_focus(Some(u.root()));
+    u.handle_input(InputEvent::Key {
+        key: Key::Character("c".into()),
+        pressed: true,
+        repeat: false,
+        text: None,
+    });
+    assert!(matches!(&edits.get()[..], [Edit::Comment(_, text)] if text.is_empty()));
+    // There is no arrow, so a press there belongs to the card.
+    let s = GraphStyle::resolve(&Styles::new(astra_style::Theme::editor_dark()));
+    let cards = s.split.as_ref().unwrap();
+    let arrow = cards.arrow(Rect::from_xywh(20., 60., 160., 120.), s.header, 1.);
+    click(&mut u, arrow.x, arrow.y);
+    assert_eq!(edits.get().len(), 1);
+    assert_eq!(u.layers().len(), 0);
+}
+#[test]
 fn an_application_can_bring_its_own_picker() {
     let offers = signal(vec![]);
     let types = |title: &str, input: &str| NodeType {
