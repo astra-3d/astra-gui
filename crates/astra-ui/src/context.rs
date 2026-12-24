@@ -436,6 +436,24 @@ impl EventCx<'_> {
         }
     }
 
+    /// Hides the pointer and holds it in place, as games in the first person do, or gives it
+    /// back. Meanwhile the widget gets [`Event::PointerMotion`](crate::Event::PointerMotion)
+    /// instead of movements. The widget needs the focus: the lock lapses when the widget or
+    /// the window loses it. Always leave the user a way out, such as Escape.
+    pub fn lock_pointer(&mut self, locked: bool) {
+        if locked {
+            self.ui.pointer_lock = Some(self.id);
+        } else if self.ui.pointer_lock == Some(self.id) {
+            self.ui.pointer_lock = None;
+        }
+    }
+
+    /// Whether this widget has the pointer locked.
+    #[must_use]
+    pub fn has_pointer_lock(&self) -> bool {
+        self.ui.pointer_lock == Some(self.id)
+    }
+
     /// Sets the cursor shown while the pointer is over the widget. Reset to the default
     /// on every pointer move, so set it when handling one.
     pub fn set_cursor(&mut self, cursor: CursorIcon) {

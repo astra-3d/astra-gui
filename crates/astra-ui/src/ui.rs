@@ -159,6 +159,8 @@ pub struct Ui {
     /// The focused widget's caret area while it takes text input, for the input method.
     pub(crate) text_input: Option<(WidgetId, Rect)>,
     pub(crate) cursor: CursorIcon,
+    /// The widget that has the pointer locked.
+    pub(crate) pointer_lock: Option<WidgetId>,
     /// The state of the window's frame. Title bars read it and follow it.
     pub(crate) chrome: Signal<WindowChrome>,
     /// What widgets asked of the window since the runner last took it.
@@ -214,6 +216,7 @@ impl Ui {
             clipboard: Box::new(crate::MemoryClipboard::default()),
             text_input: None,
             cursor: CursorIcon::Default,
+            pointer_lock: None,
             chrome,
             window_actions: Vec::new(),
             relayout_next: Vec::new(),
@@ -874,6 +877,13 @@ impl Ui {
 
     // ---- Input -----------------------------------------------------------------------
 
+    /// Whether a widget has the pointer locked: the runner hides it, holds it in place and
+    /// sends [`InputEvent::PointerMotion`] instead of movements.
+    #[must_use]
+    pub fn is_pointer_locked(&self) -> bool {
+        self.pointer_lock.is_some_and(|id| self.contains(id))
+    }
+
     /// The cursor the window should show.
     #[must_use]
     pub fn cursor(&self) -> CursorIcon {
@@ -1006,6 +1016,9 @@ impl Ui {
             if self.text_input.is_some_and(|(owner, _)| owner == old) {
                 self.text_input = None;
             }
+            if self.pointer_lock == Some(old) {
+                self.pointer_lock = None;
+            }
         }
         self.focus = next;
         if let Some(new) = next {
@@ -1112,6 +1125,13 @@ impl Ui {
             }
         }
         match input {
+            // A system that cannot hold the pointer still lets it wander about unseen.
+            InputEvent::PointerMove(_) | InputEvent::PointerLeave if self.is_pointer_locked() => {}
+            InputEvent::PointerMotion(delta) => {
+                if let Some(owner) = self.pointer_lock.filter(|&id| self.contains(id)) {
+                    self.dispatch_to(owner, &Event::PointerMotion { delta });
+                }
+            }
             InputEvent::PointerMove(position) => {
                 self.pointer = Some(position);
                 self.cursor = CursorIcon::Default;
@@ -1216,6 +1236,7 @@ impl Ui {
             }
             InputEvent::WindowFocusLost => {
                 self.modifiers = Modifiers::NONE;
+                self.pointer_lock = None;
                 let captured = self.capture.take();
                 if let Some(id) = captured {
                     self.dispatch_to(id, &Event::WindowFocusLost);

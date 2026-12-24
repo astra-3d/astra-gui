@@ -70,7 +70,7 @@ The `Ui` has a clock, set by the runner before each input (`Ui::set_time`) and b
 
 `Ui::semantics` lists every widget with its role, label, rectangle, depth and focus state, for tests. `Ui::access_tree` is the fuller view for assistive technology; see [Accessibility](#accessibility-and-input-methods).
 
-**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, sleeps until the next timer otherwise (`Platform::wake_at` from `Application::about_to_wait`), and updates the window's cursor. It gives the `Ui` the system clipboard, and allows input methods while the focused widget declares a caret area (`EventCx::set_text_input`), placing their candidate window by it.
+**Runner** (`astra::run_ui`). Converts platform events to `InputEvent`s, redraws only when `Ui::needs_frame` says so, keeps redrawing while a widget asks for animation frames, sleeps until the next timer otherwise (`Platform::wake_at` from `Application::about_to_wait`), and updates the window's cursor. It gives the `Ui` the system clipboard, and allows input methods while the focused widget declares a caret area (`EventCx::set_text_input`), placing their candidate window by it. While a widget has the pointer locked (`EventCx::lock_pointer`, for views in the first person), it hides the pointer, holds it in place and passes on what the mouse reports as `InputEvent::PointerMotion`; the lock lapses when the widget or the window loses the focus.
 
 ## Styling model
 

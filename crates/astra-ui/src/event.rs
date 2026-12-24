@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use astra_core::{ImeEvent, Key, Modifiers, Point, PointerButton, ScrollDelta};
+use astra_core::{ImeEvent, Key, Modifiers, Point, PointerButton, ScrollDelta, Vec2};
 
 /// An event delivered to a widget.
 #[derive(Clone, Debug, PartialEq)]
@@ -30,6 +30,12 @@ pub enum Event {
         position: Point,
         /// Which button.
         button: PointerButton,
+    },
+    /// The mouse moved by `delta`, as the device reports it, while the widget has the pointer
+    /// locked with [`EventCx::lock_pointer`](crate::EventCx::lock_pointer).
+    PointerMotion {
+        /// How far, with `y` downwards.
+        delta: Vec2,
     },
     /// The pointer came over the widget or one of its children.
     PointerEnter,
@@ -108,6 +114,8 @@ pub enum InputEvent {
     PointerMove(Point),
     /// The pointer left the window.
     PointerLeave,
+    /// The mouse itself moved while the pointer is locked.
+    PointerMotion(Vec2),
     /// A button was pressed or released at the last pointer position.
     PointerButton {
         /// Which button.

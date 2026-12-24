@@ -35,7 +35,7 @@ use std::sync::{Arc, Weak};
 
 use astra_core::{
     CursorIcon, ImeEvent, Key, Modifiers, NamedKey, Point, PointerButton, Rect, ScrollDelta, Size,
-    WindowAction, WindowChrome, WindowPlace,
+    Vec2, WindowAction, WindowChrome, WindowPlace,
 };
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -152,6 +152,13 @@ pub trait Application {
 
     /// Called for each event on one of the application's windows.
     fn window_event(&mut self, platform: &Platform<'_>, window: WindowId, event: WindowEvent);
+
+    /// Called when the mouse itself moved, by `delta` as the device reports it. It goes on
+    /// while the pointer is locked with [`Window::set_pointer_locked`] or stands at the edge
+    /// of the screen, and does not belong to a window. `y` grows downwards.
+    fn pointer_motion(&mut self, platform: &Platform<'_>, delta: Vec2) {
+        let _ = (platform, delta);
+    }
 
     /// Called when the loop has handled the events at hand and is about to sleep. Set
     /// when to wake with [`Platform::wake_at`]; by default it sleeps until the next event.
@@ -520,6 +527,22 @@ impl Window {
         };
     }
 
+    /// Hides the pointer and keeps it where it is, or gives it back. Movement then arrives
+    /// only through [`Application::pointer_motion`]. Where the system cannot hold it still,
+    /// it stays inside the window. Returns false if neither is possible.
+    pub fn set_pointer_locked(&self, locked: bool) -> bool {
+        use winit::window::CursorGrabMode as G;
+        let done = if locked {
+            let grab = self.inner.set_cursor_grab(G::Locked);
+            grab.or_else(|_| self.inner.set_cursor_grab(G::Confined))
+        } else {
+            self.inner.set_cursor_grab(G::None)
+        };
+        let done = done.is_ok();
+        self.inner.set_cursor_visible(!(locked && done));
+        done
+    }
+
     /// Changes the shape of the mouse cursor over the window.
     pub fn set_cursor(&self, icon: CursorIcon) {
         use winit::window::CursorIcon as C;
@@ -670,6 +693,23 @@ impl<A: Application> ApplicationHandler<UserEvent> for Handler<'_, A> {
             proxy: &self.proxy,
             adapters: &self.adapters,
         });
+    }
+
+    fn device_event(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        _: winit::event::DeviceId,
+        event: winit::event::DeviceEvent,
+    ) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (x, y) } = event {
+            let platform = Platform {
+                event_loop,
+                proxy: &self.proxy,
+                adapters: &self.adapters,
+            };
+            let delta = Vec2::new(x as f32, y as f32);
+            self.app.pointer_motion(&platform, delta);
+        }
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {

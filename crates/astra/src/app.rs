@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use astra_core::{
     AccessRequest, AccessTree, Color, CursorIcon, Point, PointerButton, Rect, ResizeEdge,
-    ScrollDelta, Size, WindowAction, WindowChrome, WindowPlace,
+    ScrollDelta, Size, Vec2, WindowAction, WindowChrome, WindowPlace,
 };
 use astra_platform::{Application, Platform, PlatformError, Window, WindowEvent, WindowId};
 use astra_render::{DisplayList, GpuContext, GpuRequest, RenderError, Renderer, WindowSurface};
@@ -210,6 +210,7 @@ fn run_content<C: Content>(
         scale: 1.0,
         ime: None,
         cursor: CursorIcon::Default,
+        pointer_locked: false,
         edge: None,
         pointer_held: false,
         chrome: None,
@@ -242,6 +243,10 @@ trait Content {
     fn cursor(&self) -> CursorIcon;
     /// The caret area, in logical pixels, while a widget takes text input.
     fn text_input_area(&self) -> Option<Rect>;
+    /// Whether a widget has the pointer locked.
+    fn is_pointer_locked(&self) -> bool {
+        false
+    }
     /// Tells the content about the window's frame.
     fn set_chrome(&mut self, _chrome: WindowChrome) {}
     /// What the content has asked of the window since the last call.
@@ -408,6 +413,10 @@ impl Content for UiContent {
         }
     }
 
+    fn is_pointer_locked(&self) -> bool {
+        matches!(self, UiContent::Running(ui) if ui.is_pointer_locked())
+    }
+
     fn set_chrome(&mut self, chrome: WindowChrome) {
         self.ui().set_window_chrome(chrome);
     }
@@ -458,6 +467,8 @@ struct Runner<C> {
     ime: Option<Rect>,
     /// The cursor last given to the window.
     cursor: CursorIcon,
+    /// Whether the window was told to lock the pointer.
+    pointer_locked: bool,
     /// The edge of a frameless window under the pointer.
     edge: Option<ResizeEdge>,
     /// Whether a pointer button is held over the content.
@@ -635,7 +646,18 @@ impl<C: Content> Runner<C> {
             state.window.request_redraw();
         }
         self.sync_cursor();
+        self.sync_pointer_lock();
         self.sync_ime();
+    }
+
+    fn sync_pointer_lock(&mut self) {
+        let locked = self.content.is_pointer_locked();
+        if locked != self.pointer_locked
+            && let Some(state) = &self.state
+        {
+            state.window.set_pointer_locked(locked);
+            self.pointer_locked = locked;
+        }
     }
 
     /// Shows the cursor for what is under the pointer: a window edge, else a widget.
@@ -723,6 +745,12 @@ impl<C: Content> Application for Runner<C> {
         platform.wake_at(wake);
     }
 
+    fn pointer_motion(&mut self, _: &Platform<'_>, delta: Vec2) {
+        if self.pointer_locked {
+            self.input(InputEvent::PointerMotion(delta));
+        }
+    }
+
     fn window_event(&mut self, platform: &Platform<'_>, _window: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::Resized { width, height } => {
@@ -742,6 +770,7 @@ impl<C: Content> Application for Runner<C> {
                     return;
                 }
                 self.update_access(platform);
+                self.sync_pointer_lock();
                 // Timers and animations are delivered by frames, and can ask for something too.
                 self.perform_window_actions(platform);
                 if let Some(limit) = self.options.exit_after_frames {

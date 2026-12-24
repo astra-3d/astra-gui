@@ -5,7 +5,7 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
-use astra_core::{Color, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size};
+use astra_core::{Color, Key, Modifiers, NamedKey, Point, PointerButton, Rect, Size, Vec2};
 use astra_layout::{BoxLayout, Extent, SizeHint};
 use astra_reactive::{Signal, live_nodes, signal};
 use astra_render::Command;
@@ -718,4 +718,69 @@ fn transient_layers_take_no_pointer_or_focus_and_close_on_input() {
         "{:?}",
         log.borrow()
     );
+}
+
+/// Locks the pointer when it is pressed, and gives it back with Escape.
+struct Look(Rc<RefCell<Vec<Event>>>);
+
+impl Widget for Look {
+    fn measure(&mut self, _cx: &mut MeasureCx<'_>) -> SizeHint {
+        SizeHint::new(Extent::expanding(0.0, 50.0), Extent::fixed(40.0))
+    }
+
+    fn event(&mut self, cx: &mut EventCx<'_>, event: &Event) -> Propagation {
+        self.0.borrow_mut().push(event.clone());
+        match event {
+            Event::PointerDown { .. } => cx.lock_pointer(true),
+            Event::Key(k) if k.key.is(NamedKey::Escape) => cx.lock_pointer(false),
+            _ => return Propagation::Continue,
+        }
+        Propagation::Stop
+    }
+
+    fn accepts_focus(&self) -> bool {
+        true
+    }
+}
+
+#[test]
+fn a_locked_pointer_only_tells_how_far_it_moved() {
+    let heard = Rc::new(RefCell::new(Vec::new()));
+    let own = Rc::clone(&heard);
+    let mut ui = Ui::new(FontSystem::new(), Look(own));
+    ui.set_size(Size::new(100.0, 100.0));
+    ui.frame(Duration::ZERO);
+    let press = |ui: &mut Ui| {
+        ui.handle_input(InputEvent::PointerMove(Point::new(5.0, 5.0)));
+        for pressed in [true, false] {
+            ui.handle_input(InputEvent::PointerButton {
+                button: PointerButton::Primary,
+                pressed,
+            });
+        }
+    };
+    let motion = InputEvent::PointerMotion(Vec2::new(3.0, -2.0));
+    let moved = Event::PointerMotion {
+        delta: Vec2::new(3.0, -2.0),
+    };
+    ui.handle_input(motion.clone());
+    assert!(!ui.is_pointer_locked() && heard.borrow().is_empty());
+    press(&mut ui);
+    assert!(ui.is_pointer_locked());
+    heard.borrow_mut().clear();
+    ui.handle_input(InputEvent::PointerMove(Point::new(9.0, 9.0)));
+    ui.handle_input(motion.clone());
+    assert_eq!(*heard.borrow(), [moved]);
+    ui.handle_input(InputEvent::Key {
+        key: Key::Named(NamedKey::Escape),
+        pressed: true,
+        repeat: false,
+        text: None,
+    });
+    assert!(!ui.is_pointer_locked());
+    // Another window comes to the front.
+    press(&mut ui);
+    assert!(ui.is_pointer_locked());
+    ui.handle_input(InputEvent::WindowFocusLost);
+    assert!(!ui.is_pointer_locked());
 }
