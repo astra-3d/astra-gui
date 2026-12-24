@@ -2,6 +2,7 @@ use super::*;
 use astra_canvas::Camera;
 use astra_core::{Key, NamedKey, PointerButton, Size};
 use astra_reactive::{Signal, signal};
+use astra_style::{GraphStyle, Styles};
 use astra_text::FontSystem;
 use astra_ui::{InputEvent, Ui};
 use std::{rc::Rc, time::Duration};
@@ -286,6 +287,34 @@ fn the_hand_moves_the_view_and_leaves_the_nodes() {
     drag(&mut u);
     assert_eq!(center(), Point::new(270., 140.));
     assert!(matches!(edits.get()[..], [Edit::Move(..)]));
+}
+#[test]
+fn an_application_can_draw_cards_in_another_style() {
+    // In a window with the usual look, whose cards have neither an arrow nor split sides.
+    let look = |_: &Styles| GraphStyle::resolve(&Styles::new(astra_style::Theme::editor_dark()));
+    let edits = signal(vec![]);
+    let graph = Graph::new(
+        vec![Node {
+            rect: Rect::from_xywh(0., 0., 160., 120.),
+            ..nodes().remove(0)
+        }],
+        vec![],
+    );
+    let editor = GraphEditor::new(
+        signal(Rc::new(graph.unwrap())),
+        signal(Some(Camera::new(Point::new(300., 150.), 1.))),
+        signal(Selection::new()),
+        |_, _, _| {},
+        move |edit| edits.update(|v| v.push(edit)),
+    );
+    let mut u = Ui::new(FontSystem::without_system_fonts(), editor.style(look));
+    u.set_size(Size::new(600., 300.));
+    u.frame(Duration::ZERO);
+    let s = look(&Styles::new(astra_style::Theme::dark()));
+    let arrow =
+        (s.split.as_ref().unwrap()).arrow(Rect::from_xywh(0., 0., 160., 120.), s.header, 1.);
+    click(&mut u, arrow.x, arrow.y);
+    assert_eq!(edits.get(), [Edit::Fold(0)]);
 }
 #[test]
 fn an_application_can_bring_its_own_picker() {

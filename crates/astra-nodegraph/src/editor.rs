@@ -114,6 +114,14 @@ struct Bending {
 type Preview = Box<dyn FnMut(&mut DisplayList, &Node, Rect)>;
 type Handler = Rc<dyn Fn(Edit)>;
 type Colors = Rc<dyn Fn(&str) -> Option<Color>>;
+type Look = Rc<RefCell<Option<Box<dyn Fn(&Styles) -> GraphStyle>>>>;
+
+/// The application's own style, or that of the theme.
+fn resolved(look: &Look, styles: &Styles) -> GraphStyle {
+    let look = look.borrow();
+    look.as_ref()
+        .map_or_else(|| GraphStyle::resolve(styles), |f| f(styles))
+}
 
 /// What an application is doing with a node, for cards that show it.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -126,6 +134,7 @@ pub enum Status {
 type Of<T> = Rc<RefCell<Option<Box<dyn Fn(&Node) -> Option<T>>>>>;
 
 struct Renderer {
+    style: Look,
     icons: Of<Icon>,
     status: Of<Status>,
     labels: Vec<TextCache>,
@@ -391,7 +400,7 @@ impl Renderer {
         }
     }
     fn paint(&mut self, cx: &mut PaintCx<'_>, graph: &Graph, frame: &Frame<'_>) {
-        let mut s = GraphStyle::resolve(&cx.styles());
+        let mut s = resolved(&self.style, &cx.styles());
         let z = frame.camera.zoom();
         s.title.size = (s.title.size * z).max(s.min_title);
         let mut captions = std::mem::take(&mut self.captions);
@@ -730,6 +739,7 @@ pub struct GraphEditor {
     wiring: Rc<Cell<Wiring>>,
     bending: Rc<Cell<Option<Bending>>>,
     straight: Rc<Cell<Signal<bool>>>,
+    style: Look,
     colors: Rc<RefCell<Option<Colors>>>,
     pinned: Rc<Cell<Option<Signal<Option<u64>>>>>,
     icons: Of<Icon>,
@@ -769,11 +779,13 @@ impl GraphEditor {
         let bending = Rc::new(Cell::new(None));
         let straight = Rc::new(Cell::new(astra_reactive::signal(false)));
         let colors = Rc::new(RefCell::new(None));
+        let style = Look::default();
         let pinned = Rc::new(Cell::new(None));
         let (icons, status) = (Of::default(), Of::default());
         let mut painter = Renderer {
             straight: straight.clone(),
             colors: colors.clone(),
+            style: Rc::clone(&style),
             pinned: pinned.clone(),
             icons: Rc::clone(&icons),
             status: Rc::clone(&status),
@@ -802,6 +814,7 @@ impl GraphEditor {
             bending,
             straight,
             colors,
+            style,
             pinned,
             icons,
             status,
@@ -840,6 +853,14 @@ impl GraphEditor {
     pub fn node_types(mut self, types: Vec<NodeType>) -> Self {
         self.types = Rc::new(types);
         self.picker = Picker::Nested;
+        self
+    }
+    /// Draw cards and links in another style than the one of the theme, such as with the cards of
+    /// the editor look in a window that has a look of its own. It has to be the same for the same
+    /// styles.
+    #[must_use]
+    pub fn style(self, style: impl Fn(&Styles) -> GraphStyle + 'static) -> Self {
+        *self.style.borrow_mut() = Some(Box::new(style));
         self
     }
     /// Colour categories and port types by name. Names without a colour get a stable one
@@ -1162,7 +1183,7 @@ impl GraphEditor {
         if graph.index.hit(world).is_some() {
             return None;
         }
-        let s = GraphStyle::resolve(&styles);
+        let s = resolved(&self.style, &styles);
         let z = cam.zoom();
         let margin = s.reach * z + s.link_hit + s.strokes[1] * z;
         graph.wires.query(
@@ -1201,7 +1222,7 @@ impl GraphEditor {
     fn bend_at(&mut self, cx: &EventCx<'_>, pos: Point) -> Option<Bending> {
         let styles = cx.styles();
         let cam = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
-        let s = GraphStyle::resolve(&styles);
+        let s = resolved(&self.style, &styles);
         let graph = self.graph.get_untracked();
         if graph.routes.is_empty() {
             return None;
@@ -1232,7 +1253,7 @@ impl GraphEditor {
     /// Presses the arrow of a card or the dots of a group, if one of them is at `pos`.
     fn press_mark(&self, cx: &mut EventCx<'_>, pos: Point) -> bool {
         let styles = cx.styles();
-        let s = GraphStyle::resolve(&styles);
+        let s = resolved(&self.style, &styles);
         let camera = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
         let z = camera.zoom();
         let Some(cards) = s.split.as_ref().filter(|c| z >= c.detail[0]) else {
@@ -1297,7 +1318,7 @@ impl GraphEditor {
         let styles = cx.styles();
         let cam = self.canvas.view(cx.rect(), CanvasStyle::resolve(&styles));
         let point = cam.world(cx.rect(), pos);
-        let s = GraphStyle::resolve(&styles);
+        let s = resolved(&self.style, &styles);
         let radius = (s.hit / cam.zoom()).max(s.port);
         let graph = self.graph.get_untracked();
         graph.index().query(
@@ -1338,7 +1359,7 @@ impl Widget for GraphEditor {
         let Some(controls) = cx.child_hints().first() else {
             return;
         };
-        let m = GraphStyle::resolve(&cx.styles()).toolbar_margin;
+        let m = resolved(&self.style, &cx.styles()).toolbar_margin;
         let size = controls.preferred();
         let r = cx.rect();
         self.toolbar = if r.height() > size.height + 2. * m && r.width() > 3. * size.width {
@@ -1362,7 +1383,7 @@ impl Widget for GraphEditor {
         }
         self.canvas.paint(cx);
         if !self.toolbar.is_empty() {
-            let s = GraphStyle::resolve(&styles);
+            let s = resolved(&self.style, &styles);
             cx.list().rounded_rect(
                 self.toolbar,
                 s.radius,
@@ -1577,7 +1598,7 @@ impl Widget for GraphEditor {
                                 .map(|&id| graph.node(id).unwrap().rect)
                                 .reduce(Rect::union)
                                 .unwrap();
-                            let style = GraphStyle::resolve(&cx.styles());
+                            let style = resolved(&self.style, &cx.styles());
                             if style.frame(bounds).contains(world) && world.y < bounds.y() {
                                 if *button == PointerButton::Secondary {
                                     (self.handler)(Edit::Ungroup(group.members.clone()));
